@@ -16,18 +16,39 @@ if TYPE_CHECKING:
 # Constants for file operations
 # =============================================================================
 
-# Chunk size for multipart uploads (25 MB)
-DEFAULT_CHUNK_SIZE: int = 25 * 1024 * 1024
+MEBIBYTE: int = 1024 * 1024
+DEFAULT_CHUNK_SIZE_MIB: int = 25
+DEFAULT_MULTIPART_THRESHOLD_MIB: int = 30
+MIN_MULTIPART_CHUNK_SIZE_MIB: int = 5
+MAX_MULTIPART_CHUNK_SIZE_MIB: int = 100
+MIN_MULTIPART_THRESHOLD_MIB: int = 1
+MULTIPART_PART_SIGN_BATCH_SIZE: int = 10
+DEFAULT_CHUNK_SIZE: int = DEFAULT_CHUNK_SIZE_MIB * MEBIBYTE
+DEFAULT_MULTIPART_THRESHOLD: int = DEFAULT_MULTIPART_THRESHOLD_MIB * MEBIBYTE
+DEFAULT_ADAPTER_MULTIPART_THRESHOLD: int = 100 * MEBIBYTE
 
-# Threshold for using multipart upload (30 MB)
-DEFAULT_MULTIPART_THRESHOLD: int = 30 * 1024 * 1024
+
+def _should_use_multipart(file_size: int, threshold: int) -> bool:
+    """Use multipart only when a file is strictly larger than its threshold."""
+    return file_size > threshold
+
+
+def _validate_multipart_options(chunk_size_mib: int, threshold_mib: int) -> None:
+    """Validate CLI chunk and threshold values independently."""
+    if chunk_size_mib < MIN_MULTIPART_CHUNK_SIZE_MIB:
+        raise ValueError(
+            f"Chunk size must be at least {MIN_MULTIPART_CHUNK_SIZE_MIB}MB"
+        )
+    if chunk_size_mib > MAX_MULTIPART_CHUNK_SIZE_MIB:
+        raise ValueError(f"Chunk size cannot exceed {MAX_MULTIPART_CHUNK_SIZE_MIB}MB")
+    if threshold_mib < MIN_MULTIPART_THRESHOLD_MIB:
+        raise ValueError(
+            f"Multipart threshold must be at least {MIN_MULTIPART_THRESHOLD_MIB}MB"
+        )
+
 
 # Retry configuration for transient errors
 DEFAULT_MAX_RETRIES: int = 3
-DEFAULT_RETRY_DELAY: float = 2.0  # seconds
-
-# Batch size for bulk delete operations
-DEFAULT_DELETE_BATCH_SIZE: int = 10
 
 
 # =============================================================================

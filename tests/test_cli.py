@@ -193,9 +193,20 @@ class TestUploadCommand:
         mock_client_class.return_value = mock_client
 
         result = runner.invoke(
-            main, ["upload", str(test_file), "--dry-run"], input="n\n"
+            main,
+            [
+                "upload",
+                str(test_file),
+                "--dry-run",
+                "--chunk-size",
+                "5",
+                "--multipart-threshold",
+                "5",
+            ],
+            input="n\n",
         )
 
+        assert result.exit_code == 0
         assert "Dry run mode" in result.output or "Upload cancelled" in result.output
 
     @patch("pydrime.auth.config")
@@ -371,6 +382,61 @@ class TestUploadCommand:
         scan_call_args = mock_scan.call_args
         assert scan_call_args[0][0] == test_dir  # path argument
         assert scan_call_args[0][1] == test_dir.parent  # base_path argument
+
+    @patch("syncengine.SyncEngine")
+    @patch("pydrime.cli.upload_command.DuplicateHandler")
+    @patch("pydrime.cli.upload_command.scan_directory")
+    @patch("pydrime.cli.upload_command.DrimeClient")
+    @patch("pydrime.auth.config")
+    @patch("pydrime.cli.upload_command.config")
+    def test_upload_maps_duplicate_paths_for_syncengine(
+        self,
+        mock_cli_config,
+        mock_auth_config,
+        mock_client_class,
+        mock_scan,
+        mock_duplicate_handler_class,
+        mock_sync_engine_class,
+        runner,
+        tmp_path,
+    ):
+        test_dir = tmp_path / "test"
+        test_dir.mkdir()
+        test_file = test_dir / "replace.txt"
+        test_file.write_text("same content")
+
+        mock_cli_config.is_configured.return_value = True
+        mock_auth_config.is_configured.return_value = True
+        mock_cli_config.get_default_workspace.return_value = 0
+        mock_cli_config.get_current_folder.return_value = None
+        mock_scan.return_value = [(test_file, "test/replace.txt")]
+
+        mock_client = Mock()
+        mock_client.get_workspaces.return_value = {"workspaces": []}
+        mock_client_class.return_value = mock_client
+
+        duplicate_handler = mock_duplicate_handler_class.return_value
+        duplicate_handler.files_to_skip = {"dest/test/skip.txt"}
+        duplicate_handler.rename_map = {
+            "dest/test/rename.txt": "dest/test/rename (1).txt"
+        }
+        duplicate_handler.force_upload_paths = {"dest/test/replace.txt"}
+        mock_sync_engine_class.return_value.sync_pair.return_value = {
+            "uploads": 1,
+            "skips": 0,
+            "errors": 0,
+        }
+
+        result = runner.invoke(
+            main,
+            ["upload", str(test_dir), "-r", "dest", "--no-progress"],
+        )
+
+        assert result.exit_code == 0, result.output
+        sync_options = mock_sync_engine_class.return_value.sync_pair.call_args.kwargs
+        assert sync_options["files_to_skip"] == {"skip.txt"}
+        assert sync_options["file_renames"] == {"rename.txt": "rename (1).txt"}
+        assert sync_options["force_upload_paths"] == {"replace.txt"}
 
     @patch("pydrime.cli.helpers.scan_directory")
     @patch("pydrime.cli.upload_command.DrimeClient")
@@ -797,7 +863,7 @@ class TestRmCommand:
 
         mock_client = Mock()
         mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: int(identifier)
+            lambda identifier, **kwargs: (int(identifier))
         )
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
@@ -820,7 +886,7 @@ class TestRmCommand:
 
         mock_client = Mock()
         mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: int(identifier)
+            lambda identifier, **kwargs: (int(identifier))
         )
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
@@ -843,7 +909,7 @@ class TestRmCommand:
 
         mock_client = Mock()
         mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: int(identifier)
+            lambda identifier, **kwargs: (int(identifier))
         )
         mock_client_class.return_value = mock_client
 
@@ -5923,3 +5989,15 @@ class TestSyncCommand:
         assert "Dry run:" in result.output or "Dry run complete!" in result.output
         # Should detect both files
         assert "Upload: 2 file(s)" in result.output or "upload" in result.output.lower()
+
+
+class TestVaultSyncCommand:
+    """Tests for the extracted vault sync command registration."""
+
+    def test_vault_sync_command_remains_registered(self, runner):
+        """The vault command group retains the sync command and its options."""
+        result = runner.invoke(main, ["vault", "sync", "--help"])
+
+        assert result.exit_code == 0
+        assert "--chunk-size" in result.output
+        assert "--multipart-threshold" in result.output

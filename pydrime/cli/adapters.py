@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from ..file_entries_manager import FileEntriesManager
 from ..models import FileEntry
+from ..utils import DEFAULT_ADAPTER_MULTIPART_THRESHOLD, DEFAULT_CHUNK_SIZE
 
 if TYPE_CHECKING:
     from ..api import DrimeClient
@@ -67,8 +68,8 @@ class _DrimeClientAdapter:
         file_path: Path,
         relative_path: str,
         storage_id: int = 0,
-        chunk_size: int = 25 * 1024 * 1024,
-        use_multipart_threshold: int = 100 * 1024 * 1024,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
+        use_multipart_threshold: int = DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> dict[str, Any]:
         """Upload file (adapted signature for syncengine protocol).

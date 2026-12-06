@@ -68,7 +68,12 @@ Upload with Progress Callback
 Multipart Upload
 ~~~~~~~~~~~~~~~~
 
-For files larger than 30MB, multipart upload is used automatically:
+Files larger than the default 30 MiB threshold use multipart upload. Files
+at or below the threshold use a single-request upload. If an upload is interrupted,
+retry with the same unchanged local file, destination, workspace, credentials, and
+chunk size to resume. The client queries the server for completed parts and uploads
+only the missing parts. Session metadata is saved under
+``~/.config/pydrime/multipart``.
 
 .. code-block:: python
 

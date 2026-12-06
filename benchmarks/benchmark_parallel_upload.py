@@ -41,6 +41,7 @@ logging.getLogger("pydrime").setLevel(logging.DEBUG)
 from pydrime.api import DrimeClient  # noqa: E402
 from pydrime.config import config  # noqa: E402
 from pydrime.models import FileEntriesResult, FileEntry  # noqa: E402
+from pydrime.utils import DEFAULT_CHUNK_SIZE  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -264,178 +265,37 @@ def upload_file_multipart(
     workspace_id: int,
     chunk_size: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Upload file using multipart upload (for large files).
+    """Upload a file through DrimeClient's production multipart protocol.
 
     Args:
-        file_path: Path to the file to upload
-        api_url: API base URL
-        api_key: API key for authentication
-        relative_path: Relative path for the upload
-        workspace_id: Workspace ID
-        chunk_size: Size of each chunk in bytes (default: auto-calculated)
+        file_path: Path to the file to upload.
+        api_url: API base URL.
+        api_key: API key for authentication.
+        relative_path: Relative path for the upload.
+        workspace_id: Workspace ID.
+        chunk_size: Size of each part in bytes, defaulting to production policy.
 
     Returns:
-        Upload response data
+        Upload response data.
     """
-    import math
-
+    selected_chunk_size = DEFAULT_CHUNK_SIZE if chunk_size is None else chunk_size
     file_size = file_path.stat().st_size
-    file_name = file_path.name
-    extension = file_path.suffix.lstrip(".")
-    mime_type = detect_mime_type(file_path)
-
-    # Calculate chunk size
-    if chunk_size is None:
-        default_chunk_size = 25 * 1024 * 1024  # 25MB default
-
-        if file_size <= default_chunk_size:
-            chunk_size = file_size
-        else:
-            chunk_size = default_chunk_size
-
-    num_parts = math.ceil(file_size / chunk_size) if chunk_size > 0 else 1
-
     print_debug(
-        f"Multipart upload: {file_name} ({file_size} bytes, "
-        f"{num_parts} parts, chunk_size={chunk_size})",
+        f"Multipart upload: {file_path.name} ({file_size} bytes, "
+        f"chunk_size={selected_chunk_size})",
         2,
     )
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
-    with httpx.Client(timeout=60.0) as client:
-        # Step 1: Initialize multipart upload
-        init_data = {
-            "filename": file_name,
-            "mime": mime_type,
-            "size": file_size,
-            "extension": extension,
-            "relativePath": relative_path,
-            "workspaceId": workspace_id,
-        }
-
-        init_url = f"{api_url}/s3/multipart/create"
-        response = client.post(init_url, json=init_data, headers=headers)
-        response.raise_for_status()
-        init_response = response.json()
-
-        upload_id = init_response.get("uploadId")
-        key = init_response.get("key")
-
-        if not upload_id or not key:
-            raise ValueError("Failed to initialize multipart upload")
-
-        print_debug(f"Multipart upload initialized: uploadId={upload_id}", 2)
-
-        uploaded_parts = []
-
-        try:
-            with open(file_path, "rb") as f:
-                part_number = 1
-
-                while part_number <= num_parts:
-                    # Request signed URLs for batch of parts
-                    batch_size = min(10, num_parts - part_number + 1)
-                    part_numbers = list(range(part_number, part_number + batch_size))
-
-                    sign_url = f"{api_url}/s3/multipart/batch-sign-part-urls"
-                    sign_response = client.post(
-                        sign_url,
-                        json={
-                            "key": key,
-                            "uploadId": upload_id,
-                            "partNumbers": part_numbers,
-                        },
-                        headers=headers,
-                    )
-                    sign_response.raise_for_status()
-                    urls_list = sign_response.json().get("urls", [])
-                    signed_urls = {u["partNumber"]: u["url"] for u in urls_list}
-
-                    # Upload each part
-                    for pn in part_numbers:
-                        chunk = f.read(chunk_size)
-                        if not chunk:
-                            break
-
-                        signed_url = signed_urls.get(pn)
-                        if not signed_url:
-                            raise ValueError(f"No signed URL for part {pn}")
-
-                        # Upload chunk to S3
-                        chunk_headers = {
-                            "Content-Type": "application/octet-stream",
-                            "Content-Length": str(len(chunk)),
-                        }
-
-                        put_response = client.put(
-                            signed_url, content=chunk, headers=chunk_headers
-                        )
-                        put_response.raise_for_status()
-
-                        etag = put_response.headers.get("ETag", "").strip('"')
-                        uploaded_parts.append(
-                            {
-                                "PartNumber": pn,
-                                "ETag": etag,
-                            }
-                        )
-
-                        print_debug(f"Uploaded part {pn}/{num_parts}", 3)
-
-                    part_number += batch_size
-
-            # Step 2: Complete multipart upload
-            complete_url = f"{api_url}/s3/multipart/complete"
-            complete_response = client.post(
-                complete_url,
-                json={
-                    "key": key,
-                    "uploadId": upload_id,
-                    "parts": uploaded_parts,
-                },
-                headers=headers,
-            )
-            complete_response.raise_for_status()
-
-            print_debug("Multipart upload completed", 2)
-
-            # Step 3: Create file entry
-            entry_url = f"{api_url}/s3/entries"
-            entry_response = client.post(
-                entry_url,
-                json={
-                    "clientMime": mime_type,
-                    "clientName": file_name,
-                    "filename": key.split("/")[-1],
-                    "size": file_size,
-                    "clientExtension": extension,
-                    "relativePath": relative_path,
-                    "workspaceId": workspace_id,
-                },
-                headers=headers,
-            )
-            entry_response.raise_for_status()
-
-            print_debug("File entry created", 2)
-
-            return entry_response.json()
-
-        except Exception as e:
-            # Abort upload on error
-            try:
-                abort_url = f"{api_url}/s3/multipart/abort"
-                client.post(
-                    abort_url,
-                    json={"key": key, "uploadId": upload_id},
-                    headers=headers,
-                )
-            except Exception:
-                pass
-            raise ValueError(f"Multipart upload failed: {e}") from e
+    client = DrimeClient(api_key=api_key, api_url=api_url)
+    try:
+        return client.upload_file_multipart(
+            file_path,
+            relative_path=relative_path,
+            workspace_id=workspace_id,
+            chunk_size=selected_chunk_size,
+        )
+    finally:
+        client.close()
 
 
 def upload_file(

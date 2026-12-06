@@ -21,6 +21,12 @@ from ..auth import require_api_key
 from ..config import config
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
+from ..utils import (
+    DEFAULT_CHUNK_SIZE_MIB,
+    DEFAULT_MULTIPART_THRESHOLD_MIB,
+    MEBIBYTE,
+    _validate_multipart_options,
+)
 from ..validation import validate_cloud_files
 from ..workspace_utils import (
     format_workspace_display,
@@ -111,15 +117,15 @@ def _display_sync_summary(out: OutputFormatter, stats: dict, dry_run: bool) -> N
     "--chunk-size",
     "-c",
     type=int,
-    default=25,
-    help="Chunk size in MB for multipart uploads (default: 25MB)",
+    default=DEFAULT_CHUNK_SIZE_MIB,
+    help=f"Multipart chunk size in MB (default: {DEFAULT_CHUNK_SIZE_MIB}MB)",
 )
 @click.option(
     "--multipart-threshold",
     "-m",
     type=int,
-    default=30,
-    help="File size threshold in MB for using multipart upload (default: 30MB)",
+    default=DEFAULT_MULTIPART_THRESHOLD_MIB,
+    help=f"Multipart threshold in MB (default: {DEFAULT_MULTIPART_THRESHOLD_MIB}MB)",
 )
 @click.option(
     "--batch-size",
@@ -250,17 +256,10 @@ def sync(
     out: OutputFormatter = ctx.obj["out"]
 
     # Validate and convert MB to bytes
-    if chunk_size < 5:
-        out.error("Chunk size must be at least 5MB")
-        ctx.exit(1)
-    if chunk_size > 100:
-        out.error("Chunk size cannot exceed 100MB")
-        ctx.exit(1)
-    if multipart_threshold < 1:
-        out.error("Multipart threshold must be at least 1MB")
-        ctx.exit(1)
-    if chunk_size >= multipart_threshold:
-        out.error("Chunk size must be smaller than multipart threshold")
+    try:
+        _validate_multipart_options(chunk_size, multipart_threshold)
+    except ValueError as error:
+        out.error(str(error))
         ctx.exit(1)
     if batch_size < 1:
         out.error("Batch size must be at least 1")
@@ -269,8 +268,8 @@ def sync(
         out.error("Batch size cannot exceed 1000")
         ctx.exit(1)
 
-    chunk_size_bytes = chunk_size * 1024 * 1024
-    multipart_threshold_bytes = multipart_threshold * 1024 * 1024
+    chunk_size_bytes = chunk_size * MEBIBYTE
+    multipart_threshold_bytes = multipart_threshold * MEBIBYTE
 
     # Use auth helper
     api_key = require_api_key(ctx, out)

@@ -1,12 +1,9 @@
 """Upload command for pydrime CLI."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import Any, Callable, Optional
 
 import click
-
-if TYPE_CHECKING:
-    pass
 from rich.progress import (
     BarColumn,
     DownloadColumn,
@@ -23,6 +20,12 @@ from ..duplicate_handler import DuplicateHandler
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
 from ..upload_preview import display_upload_preview
+from ..utils import (
+    DEFAULT_CHUNK_SIZE_MIB,
+    DEFAULT_MULTIPART_THRESHOLD_MIB,
+    MEBIBYTE,
+    _validate_multipart_options,
+)
 from ..validation import validate_cloud_files, validate_single_file
 from ..workspace_utils import format_workspace_display, get_folder_display_name
 from .adapters import _DrimeClientAdapter, create_entries_manager_factory
@@ -72,15 +75,15 @@ from .helpers import scan_directory
     "--chunk-size",
     "-c",
     type=int,
-    default=25,
-    help="Chunk size in MB for multipart uploads (default: 25MB)",
+    default=DEFAULT_CHUNK_SIZE_MIB,
+    help=f"Multipart chunk size in MB (default: {DEFAULT_CHUNK_SIZE_MIB}MB)",
 )
 @click.option(
     "--multipart-threshold",
     "-m",
     type=int,
-    default=30,
-    help="File size threshold in MB for using multipart upload (default: 30MB)",
+    default=DEFAULT_MULTIPART_THRESHOLD_MIB,
+    help=f"Multipart threshold in MB (default: {DEFAULT_MULTIPART_THRESHOLD_MIB}MB)",
 )
 @click.option(
     "--start-delay",
@@ -94,7 +97,7 @@ from .helpers import scan_directory
     help="Validate cloud files after upload (check file size and users field)",
 )
 @click.pass_context
-def upload(  # noqa: C901
+def upload(
     ctx: Any,
     path: str,
     remote_path: Optional[str],
@@ -137,21 +140,14 @@ def upload(  # noqa: C901
     source_path = Path(path)
 
     # Validate and convert MB to bytes
-    if chunk_size < 5:
-        out.error("Chunk size must be at least 5MB")
-        ctx.exit(1)
-    if chunk_size > 100:
-        out.error("Chunk size cannot exceed 100MB")
-        ctx.exit(1)
-    if multipart_threshold < 1:
-        out.error("Multipart threshold must be at least 1MB")
-        ctx.exit(1)
-    if chunk_size >= multipart_threshold:
-        out.error("Chunk size must be smaller than multipart threshold")
+    try:
+        _validate_multipart_options(chunk_size, multipart_threshold)
+    except ValueError as error:
+        out.error(str(error))
         ctx.exit(1)
 
-    chunk_size_bytes = chunk_size * 1024 * 1024
-    multipart_threshold_bytes = multipart_threshold * 1024 * 1024
+    chunk_size_bytes = chunk_size * MEBIBYTE
+    multipart_threshold_bytes = multipart_threshold * MEBIBYTE
 
     # Use auth helper
     api_key = require_api_key(ctx, out)
@@ -261,25 +257,23 @@ def upload(  # noqa: C901
         dup_handler.validate_and_handle_duplicates(files_to_upload)
 
         # Build skip set and rename map for sync engine
-        # The DuplicateHandler uses paths like "sync/test_folder/file.txt"
-        # (with folder name prefix from scan_directory using base_path=parent)
-        # but SyncEngine.upload_folder scans relative to source_path, so paths
-        # are like "test_folder/file.txt". We need to strip the folder prefix.
-        folder_prefix = f"{source_path.name}/"
+        # DuplicateHandler sees the source folder and optional remote path prefix.
+        # Convert its paths to SyncEngine's source-relative paths.
+        folder_prefix = (
+            f"{remote_path}/{source_path.name}/"
+            if remote_path
+            else f"{source_path.name}/"
+        )
         files_to_skip = {
-            p[len(folder_prefix) :] if p.startswith(folder_prefix) else p
-            for p in dup_handler.files_to_skip
+            p.removeprefix(folder_prefix) for p in dup_handler.files_to_skip
         }
         file_renames = {
-            (k[len(folder_prefix) :] if k.startswith(folder_prefix) else k): v
-            for k, v in dup_handler.rename_map.items()
+            source.removeprefix(folder_prefix): target.removeprefix(folder_prefix)
+            for source, target in dup_handler.rename_map.items()
         }
-
-        # Determine if force upload is needed (for replace action)
-        force_upload = (
-            dup_handler.chosen_action == "replace"
-            and len(dup_handler.entries_to_delete) > 0
-        )
+        force_upload_paths = {
+            path.removeprefix(folder_prefix) for path in dup_handler.force_upload_paths
+        }
 
         # Determine the remote path for the sync engine
         # When remote_path is specified, include the local folder name
@@ -358,7 +352,8 @@ def upload(  # noqa: C901
                         sync_progress_tracker=tracker,
                         files_to_skip=files_to_skip,
                         file_renames=file_renames,
-                        force_upload=force_upload,  # Force upload when replacing
+                        # Force upload only selected replacement paths.
+                        force_upload_paths=force_upload_paths,
                     )
             else:
                 # No progress display
@@ -373,7 +368,8 @@ def upload(  # noqa: C901
                     start_delay=start_delay,
                     files_to_skip=files_to_skip,
                     file_renames=file_renames,
-                    force_upload=force_upload,  # Force upload when replacing
+                    # Force upload only selected replacement paths.
+                    force_upload_paths=force_upload_paths,
                 )
         except KeyboardInterrupt:
             out.warning("\nUpload cancelled by user")

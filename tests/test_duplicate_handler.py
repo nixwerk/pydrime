@@ -1,7 +1,10 @@
 """Tests for duplicate file handler."""
 
+from pathlib import Path
 from typing import Optional
 from unittest.mock import MagicMock
+
+import pytest
 
 from pydrime.duplicate_handler import DuplicateHandler
 from pydrime.exceptions import DrimeAPIError
@@ -107,8 +110,7 @@ class TestValidateAndHandleDuplicates:
         # folder1 should be filtered out, only file1.txt should be processed
         assert "folder1/file1.txt" in handler.files_to_skip
 
-    def test_handles_api_error_gracefully(self, tmp_path):
-        """Test handles API error during validation gracefully."""
+    def test_api_error_fails_closed(self, tmp_path):
         mock_client = MagicMock()
         mock_client.validate_uploads.side_effect = DrimeAPIError("API Error")
         out = OutputFormatter(json_output=False, quiet=False)
@@ -118,8 +120,8 @@ class TestValidateAndHandleDuplicates:
         test_file.write_text("content")
         files_to_upload = [(test_file, "test.txt")]
 
-        # Should not raise an exception
-        handler.validate_and_handle_duplicates(files_to_upload)
+        with pytest.raises(DrimeAPIError, match="Duplicate validation failed"):
+            handler.validate_and_handle_duplicates(files_to_upload)
 
 
 class TestHandleSkip:
@@ -139,6 +141,22 @@ class TestHandleSkip:
         handler.validate_and_handle_duplicates(files_to_upload)
 
         assert "test.txt" in handler.files_to_skip
+
+    def test_ambiguous_basename_without_path_mapping_fails_closed(self):
+        """Avoid applying a basename-only duplicate to multiple paths."""
+        handler = DuplicateHandler(
+            MagicMock(), OutputFormatter(json_output=True, quiet=True), 0, "skip"
+        )
+
+        with pytest.raises(DrimeAPIError, match="Could not scope duplicate"):
+            handler._handle_single_duplicate(
+                "data.txt",
+                {},
+                [
+                    (Path("folder1/data.txt"), "folder1/data.txt"),
+                    (Path("folder2/data.txt"), "folder2/data.txt"),
+                ],
+            )
 
 
 class TestHandleRename:
@@ -221,64 +239,48 @@ class TestHandleReplace:
         # File should NOT be skipped - it will be uploaded and API handles replacement
         assert "test.txt" not in handler.files_to_skip
 
+    def test_replace_only_targets_duplicate_relative_path(self, tmp_path):
+        handler = DuplicateHandler(
+            MagicMock(), OutputFormatter(json_output=True, quiet=True), 0, "replace"
+        )
+        handler.apply_to_all = True
+        handler.chosen_action = "replace"
+        handler._duplicate_rel_paths = {"folder1/data.txt": [101]}
+        files_to_upload = [
+            (tmp_path / "folder1/data.txt", "folder1/data.txt"),
+            (tmp_path / "folder2/data.txt", "folder2/data.txt"),
+        ]
+
+        handler._handle_single_duplicate(
+            "data.txt",
+            {"data.txt": [(101, "folder1/data.txt")]},
+            files_to_upload,
+        )
+
+        assert handler.force_upload_paths == {"folder1/data.txt"}
+        assert handler.entries_to_delete == [101]
+        assert handler.actions["folder1/data.txt"].action == "replace"
+        assert "folder2/data.txt" not in handler.actions
+
 
 class TestApplyRenames:
-    """Tests for apply_renames method."""
+    """Tests for exact relative-path rename mapping."""
 
-    def test_apply_renames_to_filename(self):
-        """Test apply renames to filename."""
-        mock_client = MagicMock()
-        out = OutputFormatter(json_output=False, quiet=False)
-        handler = DuplicateHandler(mock_client, out, 0, "rename")
-        handler.rename_map = {"test.txt": "test (1).txt"}
+    def test_apply_rename_only_to_selected_path(self):
+        handler = DuplicateHandler(
+            MagicMock(), OutputFormatter(True, True), 0, "rename"
+        )
+        handler.rename_map = {"a/data.txt": "a/data (1).txt"}
 
-        result = handler.apply_renames("test.txt")
-
-        assert result == "test (1).txt"
-
-    def test_apply_renames_to_file_in_folder(self):
-        """Test apply renames to file in folder."""
-        mock_client = MagicMock()
-        out = OutputFormatter(json_output=False, quiet=False)
-        handler = DuplicateHandler(mock_client, out, 0, "rename")
-        handler.rename_map = {"test.txt": "test (1).txt"}
-
-        result = handler.apply_renames("folder/test.txt")
-
-        assert result == "folder/test (1).txt"
-
-    def test_apply_renames_to_folder(self):
-        """Test apply renames to folder name in path."""
-        mock_client = MagicMock()
-        out = OutputFormatter(json_output=False, quiet=False)
-        handler = DuplicateHandler(mock_client, out, 0, "rename")
-        handler.rename_map = {"folder": "folder (1)"}
-
-        result = handler.apply_renames("folder/test.txt")
-
-        assert result == "folder (1)/test.txt"
+        assert handler.apply_renames("a/data.txt") == "a/data (1).txt"
+        assert handler.apply_renames("b/data.txt") == "b/data.txt"
 
     def test_apply_no_renames(self):
-        """Test when no renames are needed."""
-        mock_client = MagicMock()
-        out = OutputFormatter(json_output=False, quiet=False)
-        handler = DuplicateHandler(mock_client, out, 0, "rename")
-        handler.rename_map = {}
+        handler = DuplicateHandler(
+            MagicMock(), OutputFormatter(True, True), 0, "rename"
+        )
 
-        result = handler.apply_renames("test.txt")
-
-        assert result == "test.txt"
-
-    def test_apply_multiple_renames_in_path(self):
-        """Test apply multiple renames in path."""
-        mock_client = MagicMock()
-        out = OutputFormatter(json_output=False, quiet=False)
-        handler = DuplicateHandler(mock_client, out, 0, "rename")
-        handler.rename_map = {"folder": "folder (1)", "test.txt": "test (1).txt"}
-
-        result = handler.apply_renames("folder/subfolder/test.txt")
-
-        assert result == "folder (1)/subfolder/test (1).txt"
+        assert handler.apply_renames("nested/test.txt") == "nested/test.txt"
 
 
 class TestParentFolderContext:

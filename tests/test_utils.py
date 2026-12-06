@@ -5,7 +5,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from pydrime.utils import (
+    DEFAULT_MULTIPART_THRESHOLD,
     RemoteFileVerificationResult,
+    _should_use_multipart,
+    _validate_multipart_options,
     calculate_drime_hash,
     decode_drime_hash,
     format_size,
@@ -710,3 +713,39 @@ class TestVerifyRemoteFilesHaveUsers:
 
         captured = capsys.readouterr()
         assert "VERIFY" in captured.out
+
+
+class TestMultipartUploadPolicy:
+    """Tests for multipart upload policy and CLI option boundaries."""
+
+    @pytest.mark.parametrize(
+        ("file_size", "expected"),
+        [
+            (DEFAULT_MULTIPART_THRESHOLD - 1, False),
+            (DEFAULT_MULTIPART_THRESHOLD, False),
+            (DEFAULT_MULTIPART_THRESHOLD + 1, True),
+        ],
+    )
+    def test_multipart_starts_only_above_threshold(self, file_size, expected):
+        """Files at the threshold use simple upload; larger files use multipart."""
+        assert _should_use_multipart(file_size, DEFAULT_MULTIPART_THRESHOLD) is expected
+
+    @pytest.mark.parametrize("chunk_size,threshold", [(5, 1), (5, 5), (100, 100)])
+    def test_accepts_valid_multipart_options(self, chunk_size, threshold):
+        """Chunk and threshold settings are validated independently."""
+        _validate_multipart_options(chunk_size, threshold)
+
+    @pytest.mark.parametrize(
+        ("chunk_size", "threshold", "message"),
+        [
+            (4, 1, "at least 5MB"),
+            (101, 1, "cannot exceed 100MB"),
+            (5, 0, "threshold must be at least 1MB"),
+        ],
+    )
+    def test_rejects_multipart_options_outside_boundaries(
+        self, chunk_size, threshold, message
+    ):
+        """Invalid chunk and threshold limits are rejected."""
+        with pytest.raises(ValueError, match=message):
+            _validate_multipart_options(chunk_size, threshold)

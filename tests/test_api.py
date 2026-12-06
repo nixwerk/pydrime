@@ -1,5 +1,7 @@
 """Unit tests for the Drime API client."""
 
+from __future__ import annotations
+
 from unittest.mock import Mock, patch
 
 import httpx
@@ -11,7 +13,14 @@ from pydrime.exceptions import (
     DrimeDownloadError,
     DrimeFileNotFoundError,
     DrimeRateLimitError,
+    DrimeUploadError,
 )
+
+
+@pytest.fixture(autouse=True)
+def isolate_multipart_state(tmp_path, monkeypatch):
+    """Keep upload session state inside each test's temporary directory."""
+    monkeypatch.setattr("pydrime.api.MULTIPART_STATE_DIR", tmp_path / "multipart")
 
 
 class TestDrimeClient:
@@ -1532,7 +1541,8 @@ class TestUploadValidation:
         mock_request.assert_called_once_with(
             "POST",
             "/uploads/validate",
-            json={"files": files, "workspaceId": 0},
+            params={"workspaceId": 0},
+            json={"files": files},
         )
 
     @patch("pydrime.api.DrimeClient._request")
@@ -1551,8 +1561,38 @@ class TestUploadValidation:
         mock_request.assert_called_once_with(
             "POST",
             "/uploads/validate",
-            json={"files": files, "workspaceId": 5},
+            params={"workspaceId": 5},
+            json={"files": files},
         )
+
+    @pytest.mark.parametrize(
+        ("duplicates", "expected"),
+        [
+            ([], []),
+            (["file.dat"], ["file.dat"]),
+            ([{"name": "file.dat"}], ["file.dat"]),
+            ([{"name": "file.dat", "id": 123}], ["file.dat"]),
+            (None, []),
+        ],
+    )
+    def test_validate_uploads_normalizes_duplicate_shapes(self, duplicates, expected):
+        client = DrimeClient(api_key="test_key")
+        client._request = Mock(return_value={"duplicates": duplicates})
+
+        result = client.validate_uploads([])
+
+        assert result["duplicates"] == expected
+
+    @pytest.mark.parametrize(
+        "duplicates",
+        [123, {"name": "file.dat"}, [{"id": 123}], [{"name": None}], [123]],
+    )
+    def test_validate_uploads_rejects_malformed_duplicate_shapes(self, duplicates):
+        client = DrimeClient(api_key="test_key")
+        client._request = Mock(return_value={"duplicates": duplicates})
+
+        with pytest.raises(DrimeAPIError, match="Invalid uploads/validate"):
+            client.validate_uploads([])
 
     @patch("pydrime.api.DrimeClient._request")
     def test_get_available_name_success(self, mock_request):
@@ -1769,6 +1809,7 @@ class TestMimeTypeDetection:
         mock_detect_mime,
     ):
         """Test that upload_file_multipart uses MIME detection."""
+        import stat
         from pathlib import Path
         from unittest.mock import MagicMock
 
@@ -1776,6 +1817,8 @@ class TestMimeTypeDetection:
         mock_exists.return_value = True
         mock_stat_obj = MagicMock()
         mock_stat_obj.st_size = 2 * 1024 * 1024  # 2MB
+        mock_stat_obj.st_mtime_ns = 0
+        mock_stat_obj.st_mode = stat.S_IFDIR
         mock_stat.return_value = mock_stat_obj
 
         # Mock file reading
@@ -1810,6 +1853,35 @@ class TestMimeTypeDetection:
 
         # Verify MIME detection was called
         mock_detect_mime.assert_called_once_with(test_file)
+
+    def test_upload_threshold_is_exclusive(self, tmp_path):
+        """The threshold itself uses simple upload, while larger files use multipart."""
+        file_path = tmp_path / "boundary.bin"
+        file_path.write_bytes(b"12345")
+        client = DrimeClient(api_key="test_key")
+        simple_upload = Mock(return_value={"mode": "simple"})
+        multipart_upload = Mock(return_value={"mode": "multipart"})
+        client.upload_file_simple = simple_upload
+        client.upload_file_multipart = multipart_upload
+
+        result = client.upload_file(
+            file_path,
+            use_multipart_threshold=5,
+            verify_upload=False,
+        )
+        assert result == {"mode": "simple"}
+        simple_upload.assert_called_once()
+        multipart_upload.assert_not_called()
+
+        file_path.write_bytes(b"123456")
+        result = client.upload_file(
+            file_path,
+            use_multipart_threshold=5,
+            verify_upload=False,
+        )
+        assert result == {"mode": "multipart"}
+        multipart_upload.assert_called_once()
+        client.close()
 
 
 class TestUploadVerification:
@@ -1939,8 +2011,6 @@ class TestUploadVerification:
         from unittest.mock import MagicMock
 
         import pytest
-
-        from pydrime.exceptions import DrimeUploadError
 
         mock_detect_mime.return_value = "text/plain"
 

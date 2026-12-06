@@ -2,8 +2,9 @@
 requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["pydrime"]
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pydrime*"]
 
 [project]
 name = "pydrime"

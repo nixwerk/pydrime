@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from ..models import FileEntry
+from ..utils import DEFAULT_ADAPTER_MULTIPART_THRESHOLD, DEFAULT_CHUNK_SIZE
 from ..vault_crypto import VaultKey, decrypt_file_content, encrypt_filename
 
 if TYPE_CHECKING:
@@ -46,33 +47,8 @@ class _VaultFileEntriesManagerAdapter:
         self._vault_key = vault_key
         self._parent_id = parent_id
         # Cache for folder ID to hash mapping
-        self._folder_hash_cache: dict[int, str] = {}
         # Try to get IV cache from client adapter (if it's a _VaultClientAdapter)
         self._iv_cache = getattr(client, "_file_iv_cache", None)
-
-    def _get_folder_hash(self, folder_id: int | None) -> str:
-        """Get folder hash from folder ID, with caching.
-
-        Args:
-            folder_id: Folder ID (None for configured parent or root)
-
-        Returns:
-            Folder hash (empty string for root)
-        """
-        if folder_id is None:
-            folder_id = self._parent_id
-
-        if folder_id is None:
-            return ""
-
-        # Check cache
-        if folder_id in self._folder_hash_cache:
-            return self._folder_hash_cache[folder_id]
-
-        # This is a simplified approach - in practice we'd need to build
-        # the cache by traversing the tree. For now, return empty string
-        # which means we'll query from root.
-        return ""
 
     def find_folder_by_name(self, name: str, parent_id: int = 0) -> FileEntry | None:
         """Find folder by name in vault.
@@ -226,7 +202,6 @@ class _VaultFileEntriesManagerAdapter:
                 if e.get("id") == target_id and e.get("type") == "folder":
                     folder_hash = e.get("hash", "")
                     # Cache the mapping
-                    self._folder_hash_cache[target_id] = folder_hash
                     break
 
         # Use the hash-based helper to do the actual work
@@ -425,8 +400,8 @@ class _VaultClientAdapter:
         file_path: Path,
         relative_path: str,
         storage_id: int = 0,
-        chunk_size: int = 25 * 1024 * 1024,
-        use_multipart_threshold: int = 100 * 1024 * 1024,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
+        use_multipart_threshold: int = DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> dict[str, Any]:
         """Upload file to vault with encryption.

@@ -1,7 +1,8 @@
 """Duplicate file detection and handling utilities."""
 
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import click
 
@@ -10,6 +11,16 @@ from .exceptions import DrimeAPIError
 from .file_entries_manager import FileEntriesManager
 from .output import OutputFormatter
 from .utils import format_size as _format_size
+
+
+@dataclass(frozen=True)
+class _DuplicateAction:
+    """Record the selected action for one normalized relative path."""
+
+    relative_path: str
+    remote_entry_ids: tuple[int, ...]
+    action: Literal["skip", "rename", "replace"]
+    replacement_relative_path: Optional[str] = None
 
 
 class DuplicateHandler:
@@ -47,7 +58,9 @@ class DuplicateHandler:
 
         self.files_to_skip: set[str] = set()
         self.rename_map: dict[str, str] = {}
-        self.entries_to_delete: list[int] = []  # Entry IDs to delete for replace action
+        self.force_upload_paths: set[str] = set()
+        self.entries_to_delete: list[int] = []
+        self.actions: dict[str, _DuplicateAction] = {}
 
         # Performance optimization: cache for folder ID lookups
         self._folder_id_cache: dict[str, Optional[int]] = {}
@@ -101,30 +114,28 @@ class DuplicateHandler:
             validation_result = self.client.validate_uploads(
                 files=validation_files, workspace_id=self.workspace_id
             )
-            duplicates_raw = validation_result.get("duplicates", [])
-            duplicates = [
-                d["name"] if isinstance(d, dict) else d for d in duplicates_raw
-            ]
+        except DrimeAPIError as exc:
+            raise DrimeAPIError(
+                f"Duplicate validation failed; refusing to continue: {exc}"
+            ) from exc
+        duplicates = validation_result.get("duplicates", [])
 
-            # Filter out folders from duplicates
-            folder_duplicates = duplicates.copy()
-            duplicates = self._filter_folder_duplicates(duplicates, files_to_upload)
+        # Filter out folders from duplicates
+        folder_duplicates = duplicates.copy()
+        duplicates = self._filter_folder_duplicates(duplicates, files_to_upload)
 
-            # Check for file-level duplicates in filtered folders
-            filtered_folders = set(folder_duplicates) - set(duplicates)
-            if filtered_folders:
-                if not self.out.quiet:
-                    folder_count = len(filtered_folders)
-                    self.out.info(
-                        f"Checking {folder_count} folder(s) for file duplicates..."
-                    )
-                file_duplicates = self._check_file_duplicates_in_folders(
-                    files_to_upload, filtered_folders
+        # Check for file-level duplicates in filtered folders
+        filtered_folders = set(folder_duplicates) - set(duplicates)
+        if filtered_folders:
+            if not self.out.quiet:
+                folder_count = len(filtered_folders)
+                self.out.info(
+                    f"Checking {folder_count} folder(s) for file duplicates..."
                 )
-                duplicates.extend(file_duplicates)
-        except DrimeAPIError:
-            # If validation fails, continue without duplicate detection
-            duplicates = []
+            file_duplicates = self._check_file_duplicates_in_folders(
+                files_to_upload, filtered_folders
+            )
+            duplicates.extend(file_duplicates)
 
         if not duplicates:
             if not self.out.quiet:
@@ -179,7 +190,7 @@ class DuplicateHandler:
             size_str = _format_size(file_size)
 
             # Show ID and path if available
-            if dup in duplicate_info and duplicate_info[dup]:
+            if duplicate_info.get(dup):
                 ids = [str(id) for id, _ in duplicate_info[dup]]
                 if len(ids) == 1:
                     self.out.warning(f"  • {dup} ({size_str}, ID: {ids[0]})")
@@ -198,49 +209,43 @@ class DuplicateHandler:
         duplicates: list[str],
         files_to_upload: list[tuple[Path, str]],
     ) -> None:
-        """Display summary of actions taken after duplicate handling.
-
-        Args:
-            duplicates: List of duplicate names
-            files_to_upload: List of (file_path, relative_path) tuples
-        """
+        """Display a path-scoped summary of duplicate actions."""
         self.out.print("")
         self.out.info("Duplicate handling summary:")
+        file_sizes = {
+            rel_path: file_path.stat().st_size
+            for file_path, rel_path in files_to_upload
+        }
+        skipped_size = sum(
+            file_sizes.get(path, 0)
+            for path, action in self.actions.items()
+            if action.action == "skip"
+        )
+        renamed_size = sum(
+            file_sizes.get(path, 0)
+            for path, action in self.actions.items()
+            if action.action == "rename"
+        )
+        replaced_size = sum(
+            file_sizes.get(path, 0)
+            for path, action in self.actions.items()
+            if action.action == "replace"
+        )
 
-        skipped = 0
-        renamed = 0
-        replaced = 0
-        skipped_size = 0
-        renamed_size = 0
-        replaced_size = 0
-
-        for dup in duplicates:
-            # Find the file size
-            file_size = 0
-            for file_path, rel_path in files_to_upload:
-                if PurePosixPath(rel_path).name == dup:
-                    file_size = file_path.stat().st_size
-                    break
-
-            # Check which action was taken
-            if dup in self.files_to_skip:
-                skipped += 1
-                skipped_size += file_size
-            elif dup in self.rename_map:
-                renamed += 1
-                renamed_size += file_size
-            else:
-                # Check if any entry was marked for deletion (replace)
-                replaced += 1
-                replaced_size += file_size
-
-        if skipped > 0:
-            self.out.info(f"  Skipped: {skipped} file(s), {_format_size(skipped_size)}")
-        if renamed > 0:
-            self.out.info(f"  Renamed: {renamed} file(s), {_format_size(renamed_size)}")
-        if replaced > 0:
+        if self.files_to_skip:
             self.out.info(
-                f"  Replaced: {replaced} file(s), {_format_size(replaced_size)}"
+                f"  Skipped: {len(self.files_to_skip)} file(s), "
+                f"{_format_size(skipped_size)}"
+            )
+        if self.rename_map:
+            self.out.info(
+                f"  Renamed: {len(self.rename_map)} file(s), "
+                f"{_format_size(renamed_size)}"
+            )
+        if self.force_upload_paths:
+            self.out.info(
+                f"  Replaced: {len(self.force_upload_paths)} file(s), "
+                f"{_format_size(replaced_size)}"
             )
         self.out.print("")
 
@@ -349,7 +354,6 @@ class DuplicateHandler:
                     self.out.progress_message(
                         f"      → Error checking '{name}', skipping"
                     )
-                pass
 
         return folder_names
 
@@ -499,93 +503,6 @@ class DuplicateHandler:
         # Start scanning from the base folder
         _scan_folder(base_folder_id)
         return file_paths
-
-    def _file_exists_at_path(self, base_folder_id: int, rel_path: str) -> bool:
-        """Check if a specific file exists at a relative path within a folder.
-
-        This is much more efficient than fetching all files recursively.
-
-        Args:
-            base_folder_id: Base folder ID to start from
-            rel_path: Relative path to the file (e.g., "subdir/file.txt")
-
-        Returns:
-            True if the file exists at that path
-        """
-        try:
-            path_parts = PurePosixPath(rel_path).parts
-
-            # Navigate through folders to get to the parent folder
-            current_folder_id = base_folder_id
-            for idx, part in enumerate(path_parts[:-1]):  # All except filename
-                if not self.out.quiet:
-                    self.out.progress_message(
-                        f"      Navigating to subfolder '{part}' "
-                        f"({idx + 1}/{len(path_parts) - 1})..."
-                    )
-                # Find the subfolder
-                folder = self.entries_manager.find_folder_by_name(
-                    part, parent_id=current_folder_id
-                )
-                if not folder:
-                    if not self.out.quiet:
-                        self.out.progress_message(
-                            f"      Subfolder '{part}' not found, file doesn't exist"
-                        )
-                    return False  # Folder doesn't exist, so file can't exist
-                current_folder_id = folder.id
-
-            # Now check if the file exists in the final parent folder
-            filename = path_parts[-1]
-            if not self.out.quiet:
-                self.out.progress_message(
-                    f"      Fetching entries in final folder to check for "
-                    f"'{filename}'..."
-                )
-            entries = self.entries_manager.get_all_in_folder(
-                folder_id=current_folder_id, use_cache=False
-            )
-
-            if not self.out.quiet:
-                self.out.progress_message(
-                    f"      Checking {len(entries)} entries for match..."
-                )
-
-            # Check if any entry matches the filename (and is not a folder)
-            for entry in entries:
-                if entry.name == filename and not entry.is_folder:
-                    if not self.out.quiet:
-                        self.out.progress_message(
-                            f"      Found duplicate: '{filename}'"
-                        )
-                    return True
-
-            if not self.out.quiet:
-                self.out.progress_message(f"      No match found for '{filename}'")
-            return False
-        except (DrimeAPIError, ValueError, IndexError):
-            # If we can't determine, assume it doesn't exist
-            if not self.out.quiet:
-                self.out.progress_message(
-                    f"      Error checking path '{rel_path}', skipping..."
-                )
-            return False
-
-    def _is_existing_folder(self, name: str) -> bool:
-        """Check if name is an existing folder on server.
-
-        Args:
-            name: File/folder name
-
-        Returns:
-            True if name is an existing folder
-        """
-        try:
-            folder = self.entries_manager.find_folder_by_name(name, parent_id=None)
-            return folder is not None
-        except DrimeAPIError:
-            pass
-        return False
 
     def _resolve_parent_folder_id(self, folder_path: str) -> Optional[int]:
         """Resolve a folder path to its ID with caching.
@@ -788,9 +705,26 @@ class DuplicateHandler:
                     dup_name, exact_match=True
                 )
                 for entry in matching_entries:
-                    self._add_entry_to_duplicate_info(
-                        entry, dup_name, rel_paths, duplicate_info
-                    )
+                    entry_path = getattr(entry, "path", None)
+                    if entry_path:
+                        normalized_entry_path = str(PurePosixPath(entry_path)).lstrip(
+                            "/"
+                        )
+                        matching_rel_paths = [
+                            rel_path
+                            for rel_path in rel_paths
+                            if normalized_entry_path == rel_path
+                            or normalized_entry_path.endswith(f"/{rel_path}")
+                        ]
+                    elif len(rel_paths) == 1:
+                        matching_rel_paths = rel_paths
+                    else:
+                        continue
+
+                    if matching_rel_paths:
+                        self._add_entry_to_duplicate_info(
+                            entry, dup_name, matching_rel_paths, duplicate_info
+                        )
             except DrimeAPIError:
                 pass
 
@@ -835,68 +769,47 @@ class DuplicateHandler:
         duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
         files_to_upload: list[tuple[Path, str]],
     ) -> None:
-        """Handle a single duplicate file.
-
-        Args:
-            duplicate_name: Name of duplicate file
-            duplicate_info: Dict of duplicate IDs
-            files_to_upload: List of files being uploaded
-        """
-        # Find which specific files have this duplicate name AND are actually duplicates
-        # Use _duplicate_rel_paths to get only files that matched server entries
-        matching_rel_paths = []
-        for _file_path, rel_path in files_to_upload:
-            path_obj = PurePosixPath(rel_path)
-            if path_obj.name == duplicate_name:
-                # Check if this specific path was identified as having a
-                # server duplicate
-                if hasattr(self, "_duplicate_rel_paths") and self._duplicate_rel_paths:
-                    if rel_path in self._duplicate_rel_paths:
-                        matching_rel_paths.append(rel_path)
-                else:
-                    # Fallback: if no path mapping, use the old behavior
-                    matching_rel_paths.append(rel_path)
-
-        # Prompt user if needed
-        if not self.apply_to_all:
-            # Show ID in the prompt if available
-            if duplicate_name in duplicate_info and duplicate_info[duplicate_name]:
-                ids_str = ", ".join(
-                    f"ID: {id}" for id, _ in duplicate_info[duplicate_name]
+        """Resolve actions independently for each matching relative path."""
+        candidate_rel_paths = [
+            rel_path
+            for _, rel_path in files_to_upload
+            if PurePosixPath(rel_path).name == duplicate_name
+        ]
+        matching_rel_paths = [
+            rel_path
+            for rel_path in candidate_rel_paths
+            if rel_path in self._duplicate_rel_paths
+        ]
+        if not matching_rel_paths:
+            if len(candidate_rel_paths) > 1:
+                raise DrimeAPIError(
+                    f"Could not scope duplicate '{duplicate_name}' to a relative path"
                 )
-                self.out.warning(f"Duplicate detected: '{duplicate_name}' ({ids_str})")
-            else:
-                self.out.warning(f"Duplicate detected: '{duplicate_name}'")
+            matching_rel_paths = candidate_rel_paths
 
-            # Show which paths are affected if multiple
-            if len(matching_rel_paths) > 1:
-                self.out.info(f"  Affects {len(matching_rel_paths)} files:")
-                for rp in matching_rel_paths[:5]:  # Show first 5
-                    self.out.info(f"    - {rp}")
-                if len(matching_rel_paths) > 5:
-                    self.out.info(f"    ... and {len(matching_rel_paths) - 5} more")
+        for rel_path in matching_rel_paths:
+            if not self.apply_to_all:
+                entry_ids = self._duplicate_rel_paths.get(rel_path, [])
+                ids_str = ", ".join(f"ID: {entry_id}" for entry_id in entry_ids)
+                suffix = f" ({ids_str})" if ids_str else ""
+                self.out.warning(f"Duplicate detected: '{rel_path}'{suffix}")
+                self.chosen_action = click.prompt(
+                    "Action",
+                    type=click.Choice(["replace", "rename", "skip"]),
+                )
+                apply_choice = click.prompt(
+                    "Apply this choice to all duplicates?",
+                    type=click.Choice(["y", "n"]),
+                    default="n",
+                )
+                self.apply_to_all = apply_choice.lower() == "y"
 
-            self.chosen_action = click.prompt(
-                "Action",
-                type=click.Choice(["replace", "rename", "skip"]),
-            )
-
-            apply_choice = click.prompt(
-                "Apply this choice to all duplicates?",
-                type=click.Choice(["y", "n"]),
-                default="n",
-            )
-            self.apply_to_all = apply_choice.lower() == "y"
-
-        # Execute the chosen action - only for files that are actual duplicates
-        if self.chosen_action == "skip":
-            # Skip only the files that are actual duplicates
-            for rel_path in matching_rel_paths:
+            if self.chosen_action == "skip":
                 self._handle_skip(duplicate_name, files_to_upload, rel_path)
-        elif self.chosen_action == "rename":
-            self._handle_rename(duplicate_name, files_to_upload)
-        elif self.chosen_action == "replace":
-            self._handle_replace(duplicate_name, duplicate_info)
+            elif self.chosen_action == "rename":
+                self._handle_rename(duplicate_name, rel_path)
+            elif self.chosen_action == "replace":
+                self._handle_replace(duplicate_name, rel_path)
 
     def _handle_skip(
         self,
@@ -904,113 +817,78 @@ class DuplicateHandler:
         files_to_upload: list[tuple[Path, str]],
         specific_rel_path: Optional[str] = None,
     ) -> None:
-        """Mark files matching duplicate for skipping.
-
-        Args:
-            duplicate_name: Name of duplicate file
-            files_to_upload: List of files being uploaded
-            specific_rel_path: If provided, only skip this specific path
-                              (used when duplicate_name matches multiple files)
-        """
-        if specific_rel_path:
-            # Only skip the specific file, not all files with the same name
-            self.files_to_skip.add(specific_rel_path)
+        """Mark matching relative paths for skipping."""
+        paths = (
+            [specific_rel_path]
+            if specific_rel_path is not None
+            else [
+                rel_path
+                for _, rel_path in files_to_upload
+                if PurePosixPath(rel_path).name == duplicate_name
+                or duplicate_name in PurePosixPath(rel_path).parts
+            ]
+        )
+        for rel_path in paths:
+            self.files_to_skip.add(rel_path)
+            self.actions[rel_path] = _DuplicateAction(
+                relative_path=rel_path,
+                remote_entry_ids=tuple(self._duplicate_rel_paths.get(rel_path, [])),
+                action="skip",
+            )
             if not self.out.quiet:
-                self.out.info(f"Will skip: {specific_rel_path}")
-        else:
-            for _file_path, rel_path in files_to_upload:
-                path_obj = Path(rel_path)
-                # Check if filename or parent folder matches duplicate
-                if path_obj.name == duplicate_name or duplicate_name in path_obj.parts:
-                    self.files_to_skip.add(rel_path)
-            if not self.out.quiet:
-                self.out.info(f"Will skip files matching: {duplicate_name}")
+                self.out.info(f"Will skip: {rel_path}")
 
-    def _handle_rename(
-        self, duplicate_name: str, files_to_upload: list[tuple[Path, str]]
-    ) -> None:
-        """Get available name and mark for renaming.
-
-        Args:
-            duplicate_name: Name of duplicate file
-            files_to_upload: List of files being uploaded
-        """
+    def _handle_rename(self, duplicate_name: str, relative_path: str) -> None:
+        """Request a new basename and preserve the original parent path."""
         try:
             new_name = self.client.get_available_name(
                 duplicate_name, workspace_id=self.workspace_id
             )
-
-            # Store the rename mapping for this duplicate
-            self.rename_map[duplicate_name] = new_name
-
+            parent = PurePosixPath(relative_path).parent
+            new_relative_path = (
+                str(parent / new_name) if parent != PurePosixPath(".") else new_name
+            )
+            self.rename_map[relative_path] = new_relative_path
+            self.actions[relative_path] = _DuplicateAction(
+                relative_path=relative_path,
+                remote_entry_ids=tuple(
+                    self._duplicate_rel_paths.get(relative_path, [])
+                ),
+                action="rename",
+                replacement_relative_path=new_relative_path,
+            )
             if not self.out.quiet:
-                self.out.info(f"Will rename '{duplicate_name}' → '{new_name}'")
-
-        except DrimeAPIError as e:
-            self.out.error(f"Could not get available name for '{duplicate_name}': {e}")
+                self.out.info(f"Will rename '{relative_path}' to '{new_relative_path}'")
+        except DrimeAPIError as exc:
+            self.out.error(f"Could not get available name for '{relative_path}': {exc}")
             self.out.error("Skipping this file.")
-            # Mark for skipping instead of aborting
-            self._handle_skip(duplicate_name, files_to_upload)
+            self._handle_skip(duplicate_name, [], relative_path)
 
-    def _handle_replace(
-        self,
-        duplicate_name: str,
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
-    ) -> None:
-        """Handle replace action for duplicates.
-
-        The upload will use force_upload=True to ensure files are uploaded
-        even if they're identical to existing files. The cloud service will
-        automatically overwrite the existing file entry during upload.
-
-        Args:
-            duplicate_name: Name of duplicate file
-            duplicate_info: Dict of duplicate IDs
-        """
-        # Track entries that will be replaced (for summary display)
-        if duplicate_name in duplicate_info and duplicate_info[duplicate_name]:
-            for entry_id, _ in duplicate_info[duplicate_name]:
-                self.entries_to_delete.append(entry_id)
-
-            if not self.out.quiet:
-                ids_str = ", ".join(
-                    str(entry_id) for entry_id, _ in duplicate_info[duplicate_name]
-                )
+    def _handle_replace(self, duplicate_name: str, relative_path: str) -> None:
+        """Mark one relative path for replacement and forced upload."""
+        entry_ids = tuple(self._duplicate_rel_paths.get(relative_path, []))
+        self.entries_to_delete.extend(
+            entry_id for entry_id in entry_ids if entry_id not in self.entries_to_delete
+        )
+        self.force_upload_paths.add(relative_path)
+        self.actions[relative_path] = _DuplicateAction(
+            relative_path=relative_path,
+            remote_entry_ids=entry_ids,
+            action="replace",
+        )
+        if not self.out.quiet:
+            if entry_ids:
+                ids_str = ", ".join(str(entry_id) for entry_id in entry_ids)
                 self.out.info(
-                    f"Will replace existing '{duplicate_name}' (ID: {ids_str})"
+                    f"Will replace existing '{relative_path}' (ID: {ids_str})"
                 )
-        else:
-            if not self.out.quiet:
-                self.out.info(f"Will replace existing '{duplicate_name}'")
+            else:
+                self.out.info(f"Will replace existing '{relative_path}'")
 
     def apply_renames(self, rel_path: str) -> str:
-        """Apply rename mappings to a relative path.
-
-        Args:
-            rel_path: Relative path to apply renames to
-
-        Returns:
-            Updated path with renames applied (always with forward slashes)
-        """
-        upload_path = rel_path
-        # Use PurePosixPath to ensure forward slashes on all platforms
-        path_obj = PurePosixPath(rel_path)
-
-        # Check if the filename needs renaming
-        if path_obj.name in self.rename_map:
-            new_filename = self.rename_map[path_obj.name]
-            if path_obj.parent != PurePosixPath("."):
-                upload_path = str(path_obj.parent / new_filename)
-            else:
-                upload_path = new_filename
-
-        # Check if any parent folder in the path needs renaming
-        parts = list(path_obj.parts)
-        renamed_parts = [self.rename_map.get(part, part) for part in parts]
-        if renamed_parts != list(parts):
-            upload_path = str(PurePosixPath(*renamed_parts))
-
-        return upload_path
+        """Apply an exact relative-path rename mapping."""
+        normalized_path = str(PurePosixPath(rel_path))
+        return self.rename_map.get(normalized_path, normalized_path)
 
     def _get_common_root_folder(
         self, files_to_upload: list[tuple[Path, str]]

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import ssl
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
@@ -26,6 +29,15 @@ from .exceptions import (
     DrimeUploadError,
 )
 from .logging import log_api_request
+from .sharing import Permission as Permission
+from .sharing import SharingMixin
+from .utils import (
+    DEFAULT_CHUNK_SIZE,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_MULTIPART_THRESHOLD,
+    MULTIPART_PART_SIGN_BATCH_SIZE,
+    _should_use_multipart,
+)
 
 if TYPE_CHECKING:
     from .file_entries_manager import FileEntriesManager
@@ -89,7 +101,6 @@ class _ProgressFileWrapper:
 logger = logging.getLogger(__name__)
 
 FileEntryType = Literal["folder", "image", "text", "audio", "video", "pdf"]
-Permission = Literal["view", "edit", "download"]
 
 # Default timeouts for different operations
 DEFAULT_API_TIMEOUT = 30.0  # General API requests
@@ -99,6 +110,7 @@ DEFAULT_DOWNLOAD_TIMEOUT = 120.0  # Downloads
 # S3 retry configuration
 DEFAULT_S3_MAX_RETRIES = 3
 DEFAULT_S3_RETRY_DELAY = 2.0  # Initial delay in seconds
+MULTIPART_STATE_DIR = Path.home() / ".config" / "pydrime" / "multipart"
 
 
 def _is_ssl_error(exception: Exception) -> bool:
@@ -191,14 +203,148 @@ def _create_network_error(exception: Exception, context: str = "") -> DrimeNetwo
         return DrimeNetworkError(f"{context_prefix}Network error: {exception}")
 
 
-class DrimeClient:
+def _normalize_multipart_etag(etag: str | None, part_number: int) -> str:
+    """Normalize an S3 ETag for the multipart completion API."""
+    if not isinstance(etag, str) or not etag.strip() or etag.strip() == '""':
+        raise DrimeUploadError(f"S3 multipart part {part_number} returned no ETag")
+
+    etag = etag.strip()
+    if etag.startswith('"') and etag.endswith('"') and '"' not in etag[1:-1]:
+        return etag
+    if '"' in etag:
+        raise DrimeUploadError(
+            f"S3 multipart part {part_number} returned malformed ETag: {etag!r}"
+        )
+    return f'"{etag}"'
+
+
+def _multipart_state_path(identity: dict[str, Any]) -> Path:
+    """Return the persistent state path for a multipart upload identity."""
+    identity_json = json.dumps(identity, sort_keys=True, separators=(",", ":"))
+    identity_hash = hashlib.sha256(identity_json.encode("utf-8")).hexdigest()
+    return MULTIPART_STATE_DIR / f"{identity_hash}.json"
+
+
+def _load_multipart_state(
+    state_path: Path, identity: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Read and validate a persisted multipart session, if one exists."""
+    try:
+        state_contents = state_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise DrimeUploadError(f"Could not read multipart state: {error}") from error
+
+    try:
+        state = json.loads(state_contents)
+    except ValueError as error:
+        raise DrimeUploadError(f"Could not read multipart state: {error}") from error
+
+    if not isinstance(state, dict) or state.get("identity") != identity:
+        raise DrimeUploadError("Saved multipart state does not match this upload")
+    if (
+        state.get("phase") not in {"uploading", "completed"}
+        or not isinstance(state.get("key"), str)
+        or not state["key"]
+        or not isinstance(state.get("uploadId"), str)
+        or not state["uploadId"]
+    ):
+        raise DrimeUploadError("Saved multipart state is incomplete")
+    return state
+
+
+def _save_multipart_state(state_path: Path, state: dict[str, Any]) -> None:
+    """Atomically persist multipart session identity and remote identifiers."""
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_path.parent,
+            delete=False,
+        ) as state_file:
+            temporary_path = Path(state_file.name)
+            json.dump(state, state_file, sort_keys=True)
+        temporary_path.chmod(0o600)
+        temporary_path.replace(state_path)
+        state_path.chmod(0o600)
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+
+
+def _normalize_uploaded_parts(
+    parts: object, *, num_parts: int, chunk_size: int, file_size: int
+) -> dict[int, dict[str, Any]]:
+    """Validate server-reported parts and normalize their completion ETags."""
+    if not isinstance(parts, list):
+        raise DrimeUploadError(
+            "Invalid multipart get-uploaded-parts response: expected a list"
+        )
+
+    normalized: dict[int, dict[str, Any]] = {}
+    for part in parts:
+        if not isinstance(part, dict):
+            raise DrimeUploadError(
+                "Invalid multipart get-uploaded-parts response: part must be an object"
+            )
+        part_number = part.get("PartNumber")
+        if (
+            not isinstance(part_number, int)
+            or isinstance(part_number, bool)
+            or not 1 <= part_number <= num_parts
+        ):
+            raise DrimeUploadError(
+                "Invalid multipart get-uploaded-parts response: invalid part number"
+            )
+        if part_number in normalized:
+            raise DrimeUploadError(
+                "Invalid multipart get-uploaded-parts response: duplicate part number"
+            )
+
+        expected_size = min(chunk_size, file_size - (part_number - 1) * chunk_size)
+        if type(part.get("Size")) is not int or part["Size"] != expected_size:
+            raise DrimeUploadError(
+                f"Invalid multipart part {part_number}: size does not match local file"
+            )
+        etag = _normalize_multipart_etag(part.get("ETag"), part_number)
+        normalized[part_number] = {"PartNumber": part_number, "ETag": etag}
+    return normalized
+
+
+def _normalize_duplicate_names(value: object) -> list[str]:
+    """Normalize duplicate names returned by upload validation."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise DrimeAPIError(
+            "Invalid uploads/validate response: 'duplicates' must be a list"
+        )
+
+    names: list[str] = []
+    for item in value:
+        if isinstance(item, str) and item:
+            names.append(item)
+            continue
+        if isinstance(item, dict):
+            name = item.get("name")
+            if isinstance(name, str) and name:
+                names.append(name)
+                continue
+        raise DrimeAPIError(f"Invalid uploads/validate duplicate item: {item!r}")
+    return names
+
+
+class DrimeClient(SharingMixin):
     """Client for interacting with Drime Cloud API."""
 
     def __init__(
         self,
         api_key: str | None = None,
         api_url: str | None = None,
-        max_retries: int = 3,
+        max_retries: int = DEFAULT_MAX_RETRIES,
         retry_delay: float = 1.0,
         timeout: float = DEFAULT_API_TIMEOUT,
         s3_timeout: float = DEFAULT_S3_TIMEOUT,
@@ -667,7 +813,7 @@ class DrimeClient:
                    - name: File name
                    - size: File size in bytes
                    - relativePath: Relative path (optional)
-            workspace_id: ID of the workspace
+            workspace_id: ID of the workspace (query parameter)
 
         Returns:
             Validation response containing:
@@ -687,13 +833,16 @@ class DrimeClient:
             >>> result = client.validate_uploads(files, workspace_id=0)
             >>> duplicates = result.get("duplicates", [])
         """
-        payload = {
-            "files": files,
-            "workspaceId": workspace_id,
-        }
-        result: dict[str, Any] = self._request(
-            "POST", "/uploads/validate", json=payload
+        payload = {"files": files}
+        result = self._request(
+            "POST",
+            "/uploads/validate",
+            params={"workspaceId": workspace_id},
+            json=payload,
         )
+        if not isinstance(result, dict):
+            raise DrimeAPIError("Invalid uploads/validate response: expected an object")
+        result["duplicates"] = _normalize_duplicate_names(result.get("duplicates", []))
         return result
 
     def get_available_name(
@@ -836,152 +985,242 @@ class DrimeClient:
         except Exception as e:
             raise DrimeUploadError(f"Simple upload failed: {e}") from e
 
+    def _persist_multipart_session(
+        self, state_path: Path, state: dict[str, Any], key: str, upload_id: str
+    ) -> None:
+        try:
+            _save_multipart_state(state_path, state)
+        except Exception as persistence_error:
+            try:
+                self._request(
+                    "POST",
+                    "/s3/multipart/abort",
+                    json={"key": key, "uploadId": upload_id},
+                )
+            except Exception:
+                pass
+            raise DrimeUploadError(
+                f"Could not persist multipart session: {persistence_error}"
+            ) from persistence_error
+
     def upload_file_multipart(
         self,
         file_path: Path,
         relative_path: str | None = None,
         workspace_id: int = 0,
         parent_id: int | None = None,
-        chunk_size: int = 25 * 1024 * 1024,  # 25MB chunks
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> Any:
-        """Upload a large file using multipart upload.
+        """Upload a large file with persistent multipart resume support.
+
+        Multipart session identifiers are stored under the local pydrime config
+        directory. A retry for the same file and destination checks the server for
+        completed parts, uploads only missing ranges, and completes the merged list.
 
         Args:
-            file_path: Local path to the file
-            relative_path: Relative path where file should be stored
-            workspace_id: ID of the workspace
-            parent_id: Optional parent folder ID
-            chunk_size: Size of each chunk in bytes (default: 25MB)
-            progress_callback: Optional callback function(bytes_uploaded, total_bytes)
+            file_path: Local path to the file.
+            relative_path: Relative path where the file should be stored.
+            workspace_id: ID of the workspace.
+            parent_id: Optional parent folder ID.
+            chunk_size: Size of each part in bytes.
+            progress_callback: Optional callback receiving uploaded and total bytes.
 
         Returns:
-            Upload response data
+            Upload response data.
 
         Raises:
-            DrimeAPIError: If upload fails
+            DrimeUploadError: If the multipart session or upload fails.
         """
         import math
 
         if not file_path.exists():
             raise DrimeFileNotFoundError(str(file_path))
+        if chunk_size <= 0:
+            raise DrimeUploadError("Multipart chunk size must be positive")
 
-        file_size = file_path.stat().st_size
+        file_stat = file_path.stat()
+        file_size = file_stat.st_size
+        if file_size == 0:
+            raise DrimeUploadError("Cannot multipart upload an empty file")
+
         file_name = file_path.name
         extension = file_path.suffix.lstrip(".")
         num_parts = math.ceil(file_size / chunk_size)
-
-        # Detect MIME type
+        normalized_relative_path = relative_path or ""
+        identity = {
+            "apiUrl": self.api_url,
+            "apiKeyHash": hashlib.sha256(self.api_key.encode("utf-8")).hexdigest(),
+            "filePath": str(file_path.resolve()),
+            "fileSize": file_size,
+            "fileMtimeNs": file_stat.st_mtime_ns,
+            "relativePath": normalized_relative_path,
+            "workspaceId": workspace_id,
+            "parentId": parent_id,
+            "chunkSize": chunk_size,
+        }
+        state_path = _multipart_state_path(identity)
         mime_type = self._detect_mime_type(file_path)
 
-        # Initialize multipart upload
-        init_data: dict[str, Any] = {
-            "filename": file_name,
-            "mime": mime_type,
-            "size": file_size,
-            "extension": extension,
-            "relativePath": relative_path or "",
-            "workspaceId": workspace_id,
-        }
-        if parent_id is not None:
-            init_data["parentId"] = parent_id
-
-        init_response = self._request("POST", "/s3/multipart/create", json=init_data)
-        upload_id = init_response.get("uploadId")
-        key = init_response.get("key")
-
-        if not upload_id or not key:
-            raise DrimeUploadError("Failed to initialize multipart upload")
-
-        uploaded_parts = []
-        bytes_uploaded = 0
-
         try:
-            with open(file_path, "rb") as f:
-                part_number = 1
+            state = _load_multipart_state(state_path, identity)
+            resuming = state is not None
+            if state is None:
+                init_data: dict[str, Any] = {
+                    "filename": file_name,
+                    "mime": mime_type,
+                    "size": file_size,
+                    "extension": extension,
+                    "relativePath": normalized_relative_path,
+                    "workspaceId": workspace_id,
+                }
+                if parent_id is not None:
+                    init_data["parentId"] = parent_id
 
-                while part_number <= num_parts:
-                    # Request signed URLs for batch of parts
-                    batch_size = min(10, num_parts - part_number + 1)
-                    part_numbers = list(range(part_number, part_number + batch_size))
-
-                    sign_response = self._request(
-                        "POST",
-                        "/s3/multipart/batch-sign-part-urls",
-                        json={
-                            "key": key,
-                            "uploadId": upload_id,
-                            "partNumbers": part_numbers,
-                        },
-                    )
-
-                    urls_list = sign_response.get("urls", [])
-                    signed_urls = {u["partNumber"]: u["url"] for u in urls_list}
-
-                    # Upload each part
-                    for pn in part_numbers:
-                        chunk = f.read(chunk_size)
-                        if not chunk:
-                            break
-
-                        signed_url = signed_urls.get(pn)
-                        if not signed_url:
-                            raise DrimeUploadError(f"No signed URL for part {pn}")
-
-                        # Upload chunk to S3 with retry logic
-                        headers = {
-                            "Content-Type": "application/octet-stream",
-                            "Content-Length": str(len(chunk)),
-                        }
-
-                        response = self._s3_request_with_retry(
-                            method="PUT",
-                            url=signed_url,
-                            content=chunk,
-                            headers=headers,
-                            context=f"S3 multipart upload part {pn}",
-                        )
-
-                        # Preserve raw ETag (must be quoted for the completion API)
-                        etag = response.headers.get("ETag", "")
-                        if etag and not etag.startswith('"'):
-                            etag = f'"{etag}"'
-                        
-                        uploaded_parts.append(
-                            {
-                                "PartNumber": pn,
-                                "ETag": etag,
-                            }
-                        )
-
-                        bytes_uploaded += len(chunk)
-                        if progress_callback:
-                            progress_callback(bytes_uploaded, file_size)
-
-                    part_number += batch_size
-
-            # Sort parts by part number (required by S3)
-            uploaded_parts.sort(key=lambda x: x["PartNumber"])
-
-            # Complete multipart upload
-            self._request(
-                "POST",
-                "/s3/multipart/complete",
-                json={
+                init_response = self._request(
+                    "POST", "/s3/multipart/create", json=init_data
+                )
+                if not isinstance(init_response, dict):
+                    raise DrimeUploadError("Invalid multipart create response")
+                upload_id = init_response.get("uploadId")
+                key = init_response.get("key")
+                if not isinstance(upload_id, str) or not upload_id:
+                    raise DrimeUploadError("Multipart create response has no uploadId")
+                if not isinstance(key, str) or not key:
+                    raise DrimeUploadError("Multipart create response has no key")
+                state = {
+                    "identity": identity,
                     "key": key,
                     "uploadId": upload_id,
-                    "parts": uploaded_parts,
-                },
-            )
+                    "phase": "uploading",
+                }
+                self._persist_multipart_session(state_path, state, key, upload_id)
+            else:
+                upload_id = state["uploadId"]
+                key = state["key"]
 
-            # Create file entry
+            if state["phase"] != "completed":
+                uploaded_parts: dict[int, dict[str, Any]] = {}
+                if resuming:
+                    parts_response = self._request(
+                        "POST",
+                        "/s3/multipart/get-uploaded-parts",
+                        json={"key": key, "uploadId": upload_id},
+                    )
+                    if not isinstance(parts_response, dict):
+                        raise DrimeUploadError(
+                            "Invalid multipart get-uploaded-parts response"
+                        )
+                    uploaded_parts = _normalize_uploaded_parts(
+                        parts_response.get("parts"),
+                        num_parts=num_parts,
+                        chunk_size=chunk_size,
+                        file_size=file_size,
+                    )
+
+                bytes_uploaded = sum(
+                    min(chunk_size, file_size - (part_number - 1) * chunk_size)
+                    for part_number in uploaded_parts
+                )
+                if progress_callback and bytes_uploaded:
+                    progress_callback(bytes_uploaded, file_size)
+
+                missing_parts = [
+                    part_number
+                    for part_number in range(1, num_parts + 1)
+                    if part_number not in uploaded_parts
+                ]
+                with open(file_path, "rb") as file:
+                    for batch_start in range(
+                        0, len(missing_parts), MULTIPART_PART_SIGN_BATCH_SIZE
+                    ):
+                        part_numbers = missing_parts[
+                            batch_start : batch_start + MULTIPART_PART_SIGN_BATCH_SIZE
+                        ]
+                        sign_response = self._request(
+                            "POST",
+                            "/s3/multipart/batch-sign-part-urls",
+                            json={
+                                "key": key,
+                                "uploadId": upload_id,
+                                "partNumbers": part_numbers,
+                            },
+                        )
+                        if not isinstance(sign_response, dict):
+                            raise DrimeUploadError(
+                                "Invalid multipart sign-parts response"
+                            )
+                        signed_urls = {
+                            item["partNumber"]: item["url"]
+                            for item in sign_response.get("urls", [])
+                        }
+
+                        for part_number in part_numbers:
+                            offset = (part_number - 1) * chunk_size
+                            expected_size = min(chunk_size, file_size - offset)
+                            file.seek(offset)
+                            chunk = file.read(expected_size)
+                            if len(chunk) != expected_size:
+                                raise DrimeUploadError(
+                                    "File changed during multipart upload"
+                                )
+
+                            signed_url = signed_urls.get(part_number)
+                            if not signed_url:
+                                raise DrimeUploadError(
+                                    f"No signed URL for part {part_number}"
+                                )
+                            response = self._s3_request_with_retry(
+                                method="PUT",
+                                url=signed_url,
+                                content=chunk,
+                                headers={
+                                    "Content-Type": "application/octet-stream",
+                                    "Content-Length": str(len(chunk)),
+                                },
+                                context=f"S3 multipart upload part {part_number}",
+                            )
+                            etag = _normalize_multipart_etag(
+                                response.headers.get("ETag"), part_number
+                            )
+                            uploaded_parts[part_number] = {
+                                "PartNumber": part_number,
+                                "ETag": etag,
+                            }
+                            bytes_uploaded += len(chunk)
+                            if progress_callback:
+                                progress_callback(bytes_uploaded, file_size)
+
+                current_stat = file_path.stat()
+                if (
+                    current_stat.st_size != identity["fileSize"]
+                    or current_stat.st_mtime_ns != identity["fileMtimeNs"]
+                ):
+                    raise DrimeUploadError("File changed during multipart upload")
+
+                ordered_parts = [
+                    uploaded_parts[part_number]
+                    for part_number in range(1, num_parts + 1)
+                ]
+                self._request(
+                    "POST",
+                    "/s3/multipart/complete",
+                    json={
+                        "key": key,
+                        "uploadId": upload_id,
+                        "parts": ordered_parts,
+                    },
+                )
+                state["phase"] = "completed"
+                _save_multipart_state(state_path, state)
+
             entry_data: dict[str, Any] = {
                 "clientMime": mime_type,
                 "clientName": file_name,
                 "filename": key.split("/")[-1],
                 "size": file_size,
                 "clientExtension": extension,
-                "relativePath": relative_path or "",
+                "relativePath": normalized_relative_path,
                 "workspaceId": workspace_id,
             }
             if parent_id is not None:
@@ -992,20 +1231,10 @@ class DrimeClient:
                 "/s3/entries",
                 json=entry_data,
             )
-
+            state_path.unlink(missing_ok=True)
             return entry_response
-
-        except Exception as e:
-            # Abort upload on error
-            try:
-                self._request(
-                    "POST",
-                    "/s3/multipart/abort",
-                    json={"key": key, "uploadId": upload_id},
-                )
-            except Exception:  # noqa: S110
-                pass
-            raise DrimeUploadError(f"Multipart upload failed: {e}") from e
+        except Exception as error:
+            raise DrimeUploadError(f"Multipart upload failed: {error}") from error
 
     def upload_file_presign(
         self,
@@ -1157,8 +1386,8 @@ class DrimeClient:
         parent_id: int | None = None,
         relative_path: str | None = None,
         workspace_id: int = 0,
-        use_multipart_threshold: int = 30 * 1024 * 1024,  # 30MB
-        chunk_size: int = 25 * 1024 * 1024,  # 25MB chunks
+        use_multipart_threshold: int = DEFAULT_MULTIPART_THRESHOLD,
+        chunk_size: int = DEFAULT_CHUNK_SIZE,
         progress_callback: Callable[[int, int], None] | None = None,
         message_callback: Callable[[str], None] | None = None,
         verify_upload: bool = True,
@@ -1250,7 +1479,7 @@ class DrimeClient:
         def _do_upload() -> Any:
             """Perform the actual upload."""
             # Use multipart upload for large files
-            if file_size > use_multipart_threshold:
+            if _should_use_multipart(file_size, use_multipart_threshold):
                 return self.upload_file_multipart(
                     file_path=file_path,
                     relative_path=upload_filename,  # Just the filename now
@@ -1716,66 +1945,6 @@ class DrimeClient:
     # Sharing Operations
     # =========================
 
-    def share_entry(
-        self,
-        entry_id: int,
-        emails: list[str],
-        permissions: list[Permission],
-    ) -> Any:
-        """Share file or folder with specified users.
-
-        Args:
-            entry_id: ID of the entry to share
-            emails: List of email addresses to share with
-            permissions: List of permissions (view, edit, download)
-
-        Returns:
-            Response with 'status' and 'users' keys
-        """
-        endpoint = f"/file-entries/{entry_id}/share"
-        data = {
-            "emails": emails,
-            "permissions": permissions,
-        }
-        return self._request("POST", endpoint, json=data)
-
-    def change_permissions(
-        self,
-        entry_id: int,
-        user_id: int,
-        permissions: list[Permission],
-    ) -> Any:
-        """Change permissions user has for shared entries.
-
-        Args:
-            entry_id: ID of the entry
-            user_id: ID of the user
-            permissions: List of permissions (view, edit, download)
-
-        Returns:
-            Response with 'status' and 'users' keys
-        """
-        endpoint = f"/file-entries/{entry_id}/change-permissions"
-        data = {
-            "userId": user_id,
-            "permissions": permissions,
-        }
-        return self._request("PUT", endpoint, json=data)
-
-    def unshare_entry(self, entry_id: int, user_id: int) -> Any:
-        """Unshare file or folder with specified user.
-
-        Args:
-            entry_id: ID of the entry
-            user_id: ID of the user
-
-        Returns:
-            Response with 'status' and 'users' keys
-        """
-        endpoint = f"/file-entries/{entry_id}/unshare"
-        data = {"userId": user_id}
-        return self._request("DELETE", endpoint, json=data)
-
     # =========================
     # Starring Operations
     # =========================
@@ -1809,97 +1978,6 @@ class DrimeClient:
     # =========================
     # Shareable Link Operations
     # =========================
-
-    def get_shareable_link(self, entry_id: int) -> Any:
-        """Retrieve shareable link for specified entry.
-
-        Args:
-            entry_id: ID of the entry
-
-        Returns:
-            Response with 'status', 'link', and optionally 'folderChildren' keys
-        """
-        endpoint = f"/file-entries/{entry_id}/shareable-link"
-        return self._request("GET", endpoint)
-
-    def create_shareable_link(
-        self,
-        entry_id: int,
-        password: str | None = None,
-        expires_at: str | None = None,
-        allow_edit: bool = False,
-        allow_download: bool = False,
-    ) -> Any:
-        """Create new shareable link for specified entry.
-
-        Args:
-            entry_id: ID of the entry
-            password: Optional password for the link
-            expires_at: Optional expiration date (format: 2021-03-06T17:34:00.000000Z)
-            allow_edit: Whether editing is allowed
-            allow_download: Whether downloading is allowed
-
-        Returns:
-            Response with 'status' and 'link' keys
-        """
-        endpoint = f"/file-entries/{entry_id}/shareable-link"
-        data: dict[str, Any] = {
-            "allow_edit": allow_edit,
-            "allow_download": allow_download,
-        }
-
-        if password:
-            data["password"] = password
-        if expires_at:
-            data["expires_at"] = expires_at
-
-        return self._request("POST", endpoint, json=data)
-
-    def update_shareable_link(
-        self,
-        entry_id: int,
-        password: str | None = None,
-        expires_at: str | None = None,
-        allow_edit: bool | None = None,
-        allow_download: bool | None = None,
-    ) -> Any:
-        """Update shareable link details.
-
-        Args:
-            entry_id: ID of the entry
-            password: Optional password for the link
-            expires_at: Optional expiration date (format: 2021-03-06T17:34:00.000000Z)
-            allow_edit: Whether editing is allowed
-            allow_download: Whether downloading is allowed
-
-        Returns:
-            Response with 'status' and 'link' keys
-        """
-        endpoint = f"/file_entries/{entry_id}/shareable-link"
-        data: dict[str, Any] = {}
-
-        if password is not None:
-            data["password"] = password
-        if expires_at is not None:
-            data["expires_at"] = expires_at
-        if allow_edit is not None:
-            data["allow_edit"] = allow_edit
-        if allow_download is not None:
-            data["allow_download"] = allow_download
-
-        return self._request("PUT", endpoint, json=data)
-
-    def delete_shareable_link(self, entry_id: int) -> Any:
-        """Delete shareable link.
-
-        Args:
-            entry_id: ID of the entry
-
-        Returns:
-            Response with 'status' key
-        """
-        endpoint = f"/file_entries/{entry_id}/shareable-link"
-        return self._request("DELETE", endpoint)
 
     # =========================
     # Authentication Operations

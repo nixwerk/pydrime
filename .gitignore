@@ -212,3 +212,4 @@ coverage.json
 .serena/
 test_folder/
 uv.lock
+context_pydrime*.*

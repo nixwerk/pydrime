@@ -89,11 +89,11 @@ Upload a file or directory to Drime Cloud.
 **Options:**
 
 * ``-r, --remote-path TEXT`` - Remote destination path with folder structure
-* ``-w, --workspace INTEGER`` - Workspace ID (default: 0 for personal space)
-* ``-j, --workers INTEGER`` - Number of parallel upload workers (default: 5, range: 1-20)
-* ``--chunk-size INTEGER`` - Chunk size in MB for multipart uploads (default: 25MB, range: 5-100MB)
-* ``--multipart-threshold INTEGER`` - File size threshold in MB for using multipart upload (default: 30MB, minimum: 1MB)
-* ``--on-duplicate [skip|rename|replace|ask]`` - How to handle duplicate files (default: skip)
+* ``-w, --workspace INTEGER`` - Workspace ID (uses the configured default when omitted)
+* ``-j, --workers INTEGER`` - Number of parallel upload workers (default: 1)
+* ``-c, --chunk-size INTEGER`` - Multipart chunk size in MB (default: 25MB, range: 5-100MB)
+* ``-m, --multipart-threshold INTEGER`` - File size threshold in MB for multipart upload (default: 30MB, minimum: 1MB)
+* ``--on-duplicate [ask|replace|rename|skip]`` - Duplicate handling (default: ask)
 * ``--simple-progress`` - Use simple text progress display (CI/CD friendly)
 * ``--no-progress`` - Disable progress display
 * ``--dry-run`` - Show what would be uploaded without actually uploading
@@ -123,7 +123,7 @@ This information is displayed in both regular uploads and ``--dry-run`` mode to 
 
 **Upload Methods:**
 
-* **Simple Upload** - For files smaller than ``--multipart-threshold`` (default: 30MB)
+* **Simple Upload** - For files at or below ``--multipart-threshold`` (default: 30MB)
 
   - Single HTTP request upload
   - Fast for small files
@@ -133,7 +133,10 @@ This information is displayed in both regular uploads and ``--dry-run`` mode to 
 
   - Files split into chunks (configurable with ``--chunk-size``)
   - More reliable for large files
-  - Resumable on network failures
+  - A retry checks server-reported completed parts and uploads only missing chunks
+  - Session identity is saved locally under ``~/.config/pydrime/multipart``
+  - Retry with the same unchanged file, destination, workspace, credentials, and
+    chunk size to resume. A changed upload identity starts a separate session.
   - Real-time progress tracking per chunk
   - Default chunk size: 25MB
 

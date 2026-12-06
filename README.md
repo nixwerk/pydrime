@@ -210,13 +210,13 @@ Upload multiple files simultaneously for faster transfers:
 pydrime upload /path/to/folder -j 10
 ```
 
-The `-j` flag controls the number of parallel uploads (default: 5, max: 20).
+The `-j` flag controls the number of parallel uploads (default: 1).
 
 ### Duplicate File Handling
 
 Control how duplicate files are handled during upload:
 
-**Skip duplicates (default):**
+**Skip duplicates:**
 
 ```bash
 pydrime upload /path/to/folder --on-duplicate skip
@@ -238,7 +238,7 @@ pydrime upload /path/to/folder --on-duplicate replace
 
 Replaces existing files with the new version (old files moved to trash).
 
-**Ask for each duplicate:**
+**Ask for each duplicate (default):**
 
 ```bash
 pydrime upload /path/to/folder --on-duplicate ask
@@ -904,18 +904,24 @@ pydrime upload [OPTIONS] PATH
 
 - `-r, --remote-path TEXT`: Remote destination path with folder structure (e.g.,
   "/folder1/folder2/file.txt")
-- `-w, --workspace INTEGER`: Workspace ID (default: 0 for personal space)
+- `-w, --workspace INTEGER`: Workspace ID (uses the configured default when omitted)
 - `-k, --api-key TEXT`: Drime Cloud API key
 - `--dry-run`: Show what would be uploaded without actually uploading
-- `-j, --workers INTEGER`: Number of parallel upload workers (default: 5, range: 1-20)
+- `-j, --workers INTEGER`: Number of parallel upload workers (default: 1)
+- `-c, --chunk-size INTEGER`: Multipart chunk size in MB (default: 25MB, range: 5-100MB)
+- `-m, --multipart-threshold INTEGER`: File size threshold in MB for multipart upload
+  (default: 30MB, minimum: 1MB)
 - `--simple-progress`: Use simple text progress display (CI/CD friendly)
 - `--no-progress`: Disable progress display
-- `--on-duplicate [skip|rename|replace|ask]`: How to handle duplicate files (default:
-  skip)
+- `--on-duplicate [ask|replace|rename|skip]`: How to handle duplicates (default: ask)
 
-**Description:** Uploads files to Drime Cloud with real-time progress tracking. For
-files larger than 30MB, automatically uses multipart upload for better reliability.
-Supports parallel uploads for faster transfers and flexible duplicate handling.
+**Description:** Uploads files to Drime Cloud with real-time progress tracking. It
+automatically chooses between simple and multipart uploads. Files larger than the 30MB
+default threshold use multipart upload; files at or below it use simple upload.
+Interrupted multipart uploads can resume when retried with the same unchanged file,
+destination, workspace, credentials, and chunk size. Session state is saved under
+`~/.config/pydrime/multipart`. Supports parallel uploads for faster transfers and
+flexible duplicate handling.
 
 ### ls
 

@@ -13,9 +13,15 @@ jobs:
       uses: actions/setup-python@master
       with:
         python-version: ${{ matrix.python-version }}
+    - name: Setup uv for packaging smoke test
+      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+      uses: astral-sh/setup-uv@v6
     - name: Install packages
       run: |
         pip install pytest
         pip install -e .
         pip install -r requirements-test.txt
-        pytest
+        pytest --ignore=tests/test_packaging.py
+    - name: Run wheel packaging smoke test
+      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+      run: pytest tests/test_packaging.py

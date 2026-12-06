@@ -1,6 +1,8 @@
 pip
 setuptools
 wheel
+build>=1.2
+setuptools_scm[toml]>=6.2
 flake8
 nose
 pytest
