@@ -793,75 +793,37 @@ The output includes the folder ID in the format ``/{folder_name} (ID: {id})`` or
    pydrime --json pwd
    # Output: {"id": 12345, "name": "Documents", "workspace": 0}
 
-workspaces
-~~~~~~~~~~
-
-List all workspaces you have access to.
-
-.. code-block:: bash
-
-   pydrime workspaces [OPTIONS]
-
-**Options:**
-
-* ``-k, --api-key TEXT`` - Drime Cloud API key
-
-**Description:**
-
-Shows workspace name, ID, your role, and owner information for all workspaces you have access to.
-
-**Example:**
-
-.. code-block:: bash
-
-   pydrime workspaces
-
 workspace
 ~~~~~~~~~
 
-Set or show the default workspace.
+Manage workspaces under one command group. With no subcommand, ``pydrime workspace``
+shows the locally configured workspace. API-backed commands preserve raw responses with
+``--json`` and render concise, human-readable summaries otherwise.
 
 .. code-block:: bash
 
-   pydrime workspace [OPTIONS] [WORKSPACE_IDENTIFIER]
-
-**Arguments:**
-
-* ``WORKSPACE_IDENTIFIER`` - ID or name of the workspace to set as default (omit to show current default)
-
-**Options:**
-
-* ``-k, --api-key TEXT`` - Drime Cloud API key
-
-**Description:**
-
-Sets or displays the default workspace used for operations. The workspace setting persists across sessions.
-Supports both numeric workspace IDs and workspace names with case-insensitive matching.
-
-When displaying the current workspace, shows both the workspace name and ID for clarity.
-
-**Examples:**
-
-.. code-block:: bash
-
-   # Show current default workspace
    pydrime workspace
-   # Output: Default workspace: Personal (0)
-   #     or: Default workspace: Team Workspace (5)
+   pydrime workspace list
+   pydrime workspace use Research
+   pydrime workspace show Research
+   pydrime workspace create "Research"
+   pydrime workspace rename Research "Research Team"
+   pydrime workspace delete Research [--yes]
+   pydrime workspace avatar Research ./avatar.png
+   pydrime workspace roles
+   pydrime workspace stats Research
 
-   # Set workspace by ID
-   pydrime workspace 5
-   # Output: Set default workspace to: Team Workspace (5)
+``WORKSPACE`` targets accept a numeric ID or a workspace name. Names are matched
+case-insensitively; duplicate matching names are rejected and require an ID. ``0`` and
+``personal`` select personal storage for ``use``, ``show``, and ``stats``. Personal
+storage cannot be renamed, deleted, or assigned an avatar. Selecting a different
+workspace resets the current folder to its root. Deleting the active team workspace
+returns the CLI to personal storage and its root. Deletion prompts for confirmation, and
+``--yes`` is required when stdin is not a TTY.
 
-   # Set personal workspace
-   pydrime workspace 0
-   # Output: Set default workspace to: Personal (0)
-
-   # Set workspace by name (case-insensitive)
-   pydrime workspace test
-   pydrime workspace "My Team"
-   pydrime workspace TEAM  # Matches "team" workspace
-
+``workspace list`` shows the default marker, ID, name, role, owner, and member count.
+``workspace show`` defaults to the configured workspace. ``workspace stats`` defaults to
+the configured workspace and formats the aggregate file count and size.
 validate
 ~~~~~~~~
 
@@ -1660,26 +1622,27 @@ By default, files are moved to trash. Use ``--no-trash`` to delete permanently.
    See their respective documentation for usage instructions.
 
 User, Workspace, and File API Commands
---------------------------------------
+---------------------------------------
 
 Use the user and workspace commands to inspect the authenticated account, manage
-workspaces, upload an avatar image, and page through notifications:
+workspaces, and page through notifications:
 
 .. code-block:: bash
 
    pydrime whoami
-   pydrime workspace-get 123
-   pydrime workspace-create "Research"
-   pydrime workspace-update 123 --name "Research Team"
-   pydrime workspace-delete 123
-   pydrime workspace-avatar 123 avatar.png
-   pydrime workspace-roles
-   pydrime workspace-files --workspace 123
+   pydrime workspace list
+   pydrime workspace show 123
+   pydrime workspace create "Research"
+   pydrime workspace rename 123 "Research Team"
+   pydrime workspace delete 123
+   pydrime workspace avatar 123 avatar.png
+   pydrime workspace roles
+   pydrime workspace stats 123
    pydrime notifications --per-page 20 --page 2
 
-``workspace-delete`` prompts before deleting. Use ``--yes`` to skip the prompt in
-non-interactive operation. Commands with a workspace option use the configured
-default workspace when one is available.
+Workspace deletion prompts before deleting. Use ``--yes`` to skip the prompt in
+non-interactive operation. Commands with a workspace option use the configured default
+workspace when one is available.
 
 File and folder commands include:
 

@@ -999,7 +999,7 @@ class TestRmCommand:
 class TestWorkspacesCommand:
     """Tests for the workspaces command."""
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspaces_list(self, mock_config, mock_client_class, runner):
         """Test listing workspaces."""
@@ -1018,13 +1018,13 @@ class TestWorkspacesCommand:
         }
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["workspaces"])
+        result = runner.invoke(main, ["workspace", "list"])
 
         assert result.exit_code == 0
         assert "My Workspace" in result.output
         assert "owner@example.com" in result.output
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspaces_empty(self, mock_config, mock_client_class, runner):
         """Test listing workspaces when none exist."""
@@ -1034,10 +1034,10 @@ class TestWorkspacesCommand:
         mock_client.get_workspaces.return_value = {"workspaces": []}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["workspaces"])
+        result = runner.invoke(main, ["workspace", "list"])
 
         assert result.exit_code == 0
-        assert "No workspaces found" in result.output
+        assert "Personal" in result.output
 
 
 class TestFoldersCommand:
@@ -4113,7 +4113,7 @@ class TestWorkspaceCommand:
         assert result.exit_code == 0
         assert "Personal (0)" in result.output
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_show_custom_default(
         self, mock_config, mock_client_class, runner
@@ -4136,7 +4136,7 @@ class TestWorkspaceCommand:
         assert "Team Workspace" in result.output
         assert "5" in result.output
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_to_personal(self, mock_config, mock_client_class, runner):
         """Test setting workspace to personal (0)."""
@@ -4145,13 +4145,13 @@ class TestWorkspaceCommand:
         mock_client = Mock()
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["workspace", "0"])
+        result = runner.invoke(main, ["workspace", "use", "0"])
 
         assert result.exit_code == 0
         assert "Personal (0)" in result.output
         mock_config.save_default_workspace.assert_called_once_with(None)
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_to_custom(self, mock_config, mock_client_class, runner):
         """Test setting workspace to custom ID."""
@@ -4166,14 +4166,14 @@ class TestWorkspaceCommand:
             ]
         }
 
-        result = runner.invoke(main, ["workspace", "5"])
+        result = runner.invoke(main, ["workspace", "use", "5"])
 
         assert result.exit_code == 0
         assert "Team Workspace" in result.output
         assert "5" in result.output
         mock_config.save_default_workspace.assert_called_once_with(5)
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_invalid_id(self, mock_config, mock_client_class, runner):
         """Test setting workspace to invalid ID."""
@@ -4186,12 +4186,12 @@ class TestWorkspaceCommand:
             ]
         }
 
-        result = runner.invoke(main, ["workspace", "99"])
+        result = runner.invoke(main, ["workspace", "use", "99"])
 
         assert result.exit_code == 1
         assert "not found" in result.output.lower()
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_by_name(self, mock_config, mock_client_class, runner):
         """Test setting workspace by name."""
@@ -4206,15 +4206,15 @@ class TestWorkspaceCommand:
             ]
         }
 
-        result = runner.invoke(main, ["workspace", "Team Workspace"])
+        result = runner.invoke(main, ["workspace", "use", "Team Workspace"])
 
         assert result.exit_code == 0
-        assert "Resolved workspace 'Team Workspace' to ID: 5" in result.output
+        assert "Using workspace: Team Workspace (5)" in result.output
         assert "Team Workspace" in result.output
         assert "5" in result.output
         mock_config.save_default_workspace.assert_called_once_with(5)
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_by_name_case_insensitive(
         self, mock_config, mock_client_class, runner
@@ -4231,13 +4231,13 @@ class TestWorkspaceCommand:
             ]
         }
 
-        result = runner.invoke(main, ["workspace", "team workspace"])
+        result = runner.invoke(main, ["workspace", "use", "team workspace"])
 
         assert result.exit_code == 0
-        assert "Resolved workspace 'team workspace' to ID: 5" in result.output
+        assert "Using workspace: Team Workspace (5)" in result.output
         mock_config.save_default_workspace.assert_called_once_with(5)
 
-    @patch("pydrime.cli.workspace_commands.DrimeClient")
+    @patch("pydrime.cli.workspace_commands.require_api_client")
     @patch("pydrime.cli.workspace_commands.config")
     def test_workspace_set_by_invalid_name(
         self, mock_config, mock_client_class, runner
@@ -4252,7 +4252,7 @@ class TestWorkspaceCommand:
             ]
         }
 
-        result = runner.invoke(main, ["workspace", "NonExistent"])
+        result = runner.invoke(main, ["workspace", "use", "NonExistent"])
 
         assert result.exit_code == 1
         assert "not found" in result.output.lower()

@@ -2633,6 +2633,8 @@ class DrimeClient(SharingMixin):
         DrimeAPIError
             If the API request fails.
         """
+        if not name.strip():
+            raise ValueError("Workspace name must not be empty")
         return self._request(
             "PUT",
             f"/workspace/{workspace_id}",

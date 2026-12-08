@@ -253,3 +253,59 @@ class TestResolveWorkspaceIdentifier:
 
         with pytest.raises(ValueError, match="not found"):
             resolve_workspace_identifier(mock_client, "Unknown")
+
+    def test_skips_malformed_rows_and_names(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.return_value = {
+            "workspaces": [
+                None,
+                "not a workspace",
+                {"id": 3, "name": None},
+                {"id": 5, "name": "Research"},
+            ]
+        }
+
+        assert resolve_workspace_identifier(mock_client, "research") == 5
+
+    def test_malformed_workspace_list_is_not_iterated(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.return_value = {"workspaces": None}
+
+        with pytest.raises(ValueError, match="not found"):
+            resolve_workspace_identifier(mock_client, "Research")
+
+    def test_duplicate_casefolded_names_are_ambiguous(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.return_value = {
+            "workspaces": [
+                {"id": 17, "name": "Straße"},
+                {"id": 42, "name": "STRASSE"},
+            ]
+        }
+
+        with pytest.raises(ValueError, match="ambiguous.*17, 42"):
+            resolve_workspace_identifier(mock_client, "strasse")
+
+    def test_invalid_workspace_id_is_skipped(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.return_value = {
+            "workspaces": [{"id": [], "name": "Research"}]
+        }
+
+        with pytest.raises(ValueError, match="not found"):
+            resolve_workspace_identifier(mock_client, "Research")
+
+    def test_name_lookup_does_not_swallow_programming_errors(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.side_effect = TypeError("unexpected type")
+
+        with pytest.raises(TypeError, match="unexpected type"):
+            get_workspace_name(mock_client, 5)
+
+    def test_get_workspace_name_handles_null_name(self):
+        mock_client = MagicMock()
+        mock_client.get_workspaces.return_value = {
+            "workspaces": [{"id": 5, "name": None}]
+        }
+
+        assert get_workspace_name(mock_client, 5) is None

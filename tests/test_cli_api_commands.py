@@ -47,23 +47,25 @@ def test_user_workspace_and_notifications_commands(runner, api_client):
     assert '"email": "a@b.c"' in result.output
 
     api_client.get_workspace.return_value = {"id": 7, "name": "Team"}
-    result = runner.invoke(main, ["--json", "workspace-get", "7"])
+    result = runner.invoke(main, ["--json", "workspace", "show", "7"])
     assert result.exit_code == 0
     assert '"name": "Team"' in result.output
     api_client.get_workspace.assert_called_once_with(7)
 
     api_client.create_workspace.return_value = {"id": 8, "name": "New"}
-    result = runner.invoke(main, ["workspace-create", "New"])
+    result = runner.invoke(main, ["workspace", "create", "New"])
     assert result.exit_code == 0
     api_client.create_workspace.assert_called_once_with("New")
 
     api_client.update_workspace.return_value = {"id": 8, "name": "Renamed"}
-    result = runner.invoke(main, ["workspace-update", "8", "--name", "Renamed"])
+    result = runner.invoke(main, ["workspace", "rename", "8", "Renamed"])
     assert result.exit_code == 0
     api_client.update_workspace.assert_called_once_with(8, "Renamed")
 
-    api_client.get_workspace_roles.return_value = {"data": [{"id": 1, "name": "owner"}]}
-    result = runner.invoke(main, ["workspace-roles"])
+    api_client.get_workspace_roles.return_value = {
+        "pagination": {"data": [{"id": 1, "name": "owner"}]}
+    }
+    result = runner.invoke(main, ["workspace", "roles"])
     assert result.exit_code == 0
     assert "owner" in result.output
 
@@ -78,13 +80,13 @@ def test_user_workspace_and_notifications_commands(runner, api_client):
 
 
 def test_workspace_delete_confirmation_and_yes(runner, api_client):
-    result = runner.invoke(main, ["workspace-delete", "4"])
+    result = runner.invoke(main, ["workspace", "delete", "4"])
     assert result.exit_code == 1
     assert "--yes is required" in result.output
     api_client.delete_workspace.assert_not_called()
 
     api_client.delete_workspace.return_value = {"status": "deleted"}
-    result = runner.invoke(main, ["--json", "workspace-delete", "4", "--yes"])
+    result = runner.invoke(main, ["--json", "workspace", "delete", "4", "--yes"])
     assert result.exit_code == 0
     assert '"status": "deleted"' in result.output
     api_client.delete_workspace.assert_called_once_with(4)
@@ -104,7 +106,7 @@ def test_interactive_confirmation_defaults_to_no(monkeypatch):
 def test_workspace_api_error_exits_nonzero(runner, api_client):
     api_client.get_workspace.side_effect = DrimeAPIError("Access denied")
 
-    result = runner.invoke(main, ["workspace-get", "4"])
+    result = runner.invoke(main, ["workspace", "show", "4"])
 
     assert result.exit_code == 1
     assert "Access denied" in result.output
@@ -115,7 +117,7 @@ def test_workspace_avatar_encodes_image_data_url(runner, api_client, tmp_path):
     image.write_bytes(b"png image bytes")
     api_client.upload_workspace_avatar.return_value = {"status": "ok"}
 
-    result = runner.invoke(main, ["workspace-avatar", "6", str(image)])
+    result = runner.invoke(main, ["workspace", "avatar", "6", str(image)])
 
     assert result.exit_code == 0
     expected_url = (
@@ -126,7 +128,7 @@ def test_workspace_avatar_encodes_image_data_url(runner, api_client, tmp_path):
 
 def test_workspace_files_and_usage_use_workspace_context(runner, api_client):
     api_client.get_workspace_file_stats.return_value = {"files": 12, "size": 500}
-    result = runner.invoke(main, ["--json", "workspace-files"])
+    result = runner.invoke(main, ["--json", "workspace", "stats"])
     assert result.exit_code == 0
     api_client.get_workspace_file_stats.assert_called_once_with(9)
 

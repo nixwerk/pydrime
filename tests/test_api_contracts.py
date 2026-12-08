@@ -77,6 +77,8 @@ def test_workspace_avatar_roles_and_stats(client: DrimeClient) -> None:
 def test_workspace_and_metadata_validation(client: DrimeClient) -> None:
     with pytest.raises(ValueError, match="Workspace name must not be empty"):
         client.create_workspace(" \t")
+    with pytest.raises(ValueError, match="Workspace name must not be empty"):
+        client.update_workspace(1, "  ")
     client._request.assert_not_called()
 
     with pytest.raises(ValueError, match="At least one field"):

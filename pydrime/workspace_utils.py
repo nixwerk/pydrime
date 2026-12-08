@@ -1,9 +1,28 @@
 """Workspace resolution and display utilities."""
 
-from typing import Optional, Union
+from typing import Any, Optional, Union
 
 from .api import DrimeClient
 from .exceptions import DrimeAPIError
+
+
+def _workspace_rows(result: Any) -> list[dict[str, Any]]:
+    """Return valid workspace mappings from an API response."""
+    if not isinstance(result, dict):
+        return []
+    rows = result.get("workspaces")
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _workspace_id(value: Any) -> int | None:
+    """Normalize a valid non-negative workspace ID."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
+    return None
 
 
 def resolve_workspace_identifier(
@@ -13,63 +32,93 @@ def resolve_workspace_identifier(
 ) -> int:
     """Resolve a workspace identifier (ID, name, or None) to an integer ID.
 
-    Args:
-        client: Drime API client
-        identifier: Workspace ID (int), workspace name (str), or None
-        default_workspace: Default workspace ID to use when identifier is None
-            (defaults to 0 for personal workspace)
+    Parameters
+    ----------
+    client : DrimeClient
+        Client used to retrieve accessible workspaces for name lookups.
+    identifier : int, str, or None
+        Workspace ID, workspace name, or ``None`` to use the default.
+    default_workspace : int, optional
+        ID to use when ``identifier`` is ``None``. Defaults to personal storage.
 
-    Returns:
-        Resolved workspace ID as integer
+    Returns
+    -------
+    int
+        Resolved workspace ID.
 
-    Raises:
-        ValueError: If workspace name is not found
+    Raises
+    ------
+    ValueError
+        If the identifier is invalid, no matching workspace exists, or its name
+        is ambiguous.
     """
-    # Handle None - use default workspace
     if identifier is None:
         return default_workspace if default_workspace is not None else 0
 
-    # Handle integer ID directly
+    workspace_id = _workspace_id(identifier)
     if isinstance(identifier, int):
-        return identifier
+        if workspace_id is not None:
+            return workspace_id
+        raise ValueError("Workspace ID must be a non-negative integer")
+    if not isinstance(identifier, str):
+        raise ValueError("Workspace identifier must be an ID or name")
 
-    # Handle string - could be numeric string or workspace name
-    if identifier.isdigit():
+    identifier = identifier.strip()
+    if not identifier:
+        raise ValueError("Workspace name must not be empty")
+    if identifier.isdecimal():
         return int(identifier)
 
-    # Try to resolve as workspace name (case-insensitive)
-    result = client.get_workspaces()
-    if isinstance(result, dict) and "workspaces" in result:
-        identifier_lower = identifier.lower()
-        for ws in result["workspaces"]:
-            if ws.get("name", "").lower() == identifier_lower:
-                return int(ws.get("id", 0))
+    matches: list[tuple[int, str]] = []
+    for workspace in _workspace_rows(client.get_workspaces()):
+        name = workspace.get("name")
+        workspace_id = _workspace_id(workspace.get("id"))
+        if (
+            isinstance(name, str)
+            and workspace_id is not None
+            and name.casefold() == identifier.casefold()
+        ):
+            if workspace_id not in {match_id for match_id, _ in matches}:
+                matches.append((workspace_id, name))
+
+    if len(matches) > 1:
+        ids = ", ".join(str(workspace_id) for workspace_id, _ in matches)
+        raise ValueError(
+            f"Workspace name '{identifier}' is ambiguous; use an ID instead: {ids}"
+        )
+    if matches:
+        return matches[0][0]
 
     raise ValueError(
         f"Workspace '{identifier}' not found. "
-        f"Use 'pydrime workspaces' to list available workspaces."
+        "Use 'pydrime workspace list' to list available workspaces."
     )
 
 
 def get_workspace_name(client: DrimeClient, workspace_id: int) -> Optional[str]:
-    """Get workspace name by ID.
+    """Get a workspace name by ID, returning ``None`` if it cannot be found.
 
-    Args:
-        client: Drime API client
-        workspace_id: Workspace ID
+    Parameters
+    ----------
+    client : DrimeClient
+        Client used to retrieve accessible workspaces.
+    workspace_id : int
+        Workspace ID.
 
-    Returns:
-        Workspace name if found, None otherwise
+    Returns
+    -------
+    str or None
+        Workspace name if found, otherwise ``None``.
     """
     try:
         result = client.get_workspaces()
-        if isinstance(result, dict) and "workspaces" in result:
-            for ws in result["workspaces"]:
-                if ws.get("id") == workspace_id:
-                    name: Optional[str] = ws.get("name")
-                    return name
-    except (DrimeAPIError, Exception):
-        pass
+    except DrimeAPIError:
+        return None
+
+    for workspace in _workspace_rows(result):
+        if _workspace_id(workspace.get("id")) == workspace_id:
+            name = workspace.get("name")
+            return name if isinstance(name, str) else None
     return None
 
 
@@ -113,5 +162,5 @@ def get_folder_display_name(
         folder_info = client.get_folder_info(folder_id)
         folder_name = folder_info.get("name")
         return (f"/{folder_name} (ID: {folder_id})", folder_name)
-    except (DrimeAPIError, Exception):
+    except DrimeAPIError:
         return (f"ID {folder_id}", None)

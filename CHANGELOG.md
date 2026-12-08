@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Breaking Changes
+
+- Move workspace management into the `pydrime workspace` group and remove the former
+  flat management commands. Available subcommands include `list`, `use`, `show`,
+  `create`, `rename`, `delete`, `avatar`, `roles`, and `stats`.
+
 ### Compatibility
 
 - Require Python 3.10 or newer and `syncengine>=0.4.0,<0.5`.

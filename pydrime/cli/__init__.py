@@ -38,18 +38,8 @@ from .sync_command import sync
 from .upload_command import upload
 from .utility_commands import cd, find_duplicates, status, usage, validate
 from .vault_commands import vault
-from .workspace_commands import folders, workspace, workspaces
-from .workspace_api_commands import (
-    notifications,
-    whoami,
-    workspace_avatar,
-    workspace_create,
-    workspace_delete,
-    workspace_files,
-    workspace_get,
-    workspace_roles,
-    workspace_update,
-)
+from .workspace_commands import folders, workspace
+from .workspace_api_commands import notifications, whoami
 
 
 @click.group()
@@ -130,18 +120,9 @@ main.add_command(starred)
 
 # Workspace commands
 main.add_command(workspace)
-main.add_command(workspaces)
 main.add_command(whoami)
-main.add_command(workspace_get)
-main.add_command(workspace_create)
-main.add_command(workspace_update)
-main.add_command(workspace_delete)
-main.add_command(workspace_avatar)
-main.add_command(workspace_roles)
-main.add_command(workspace_files)
 main.add_command(notifications)
 main.add_command(folders)
-
 # File management commands
 main.add_command(mkdir)
 main.add_command(rename)

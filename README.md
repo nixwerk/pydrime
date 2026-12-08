@@ -386,31 +386,36 @@ Create link allowing edits:
 pydrime share 12345 --allow-edit --allow-download
 ```
 
-### List Workspaces
+### Workspace Management
+
+Show the configured workspace, list accessible workspaces, and select one by ID or name:
 
 ```bash
-pydrime workspaces
+pydrime workspace
+pydrime workspace list
+pydrime workspace use Research
+pydrime workspace show Research
+pydrime workspace create "Research"
+pydrime workspace rename Research "Research Team"
+pydrime workspace avatar Research ./avatar.png
+pydrime workspace stats Research
+pydrime workspace roles
+pydrime workspace delete Research
 ```
 
-### User and Workspace Operations
+Workspace names match without case sensitivity. If names are duplicated, use an ID. The
+`personal` alias and ID `0` select personal storage for `use`, `show`, and `stats`.
+Changing the selected workspace resets the current folder to its root. Deleting the
+active team workspace returns the CLI to personal storage and its root folder. Rename,
+delete, and avatar operations do not apply to personal storage. Deletion prompts for
+confirmation; `--yes` is required in non-interactive use.
 
-Use these commands to inspect the authenticated user and manage workspaces:
+Use these commands to inspect the authenticated user and page through notifications:
 
 ```bash
 pydrime whoami
-pydrime workspaces
-pydrime workspace-get 123
-pydrime workspace-create "Research"
-pydrime workspace-update 123 --name "Research Team"
-pydrime workspace-avatar 123 avatar.png
-pydrime workspace-roles
-pydrime workspace-files --workspace 123
 pydrime notifications --per-page 20 --page 1
 ```
-
-`pydrime workspace-delete 123` prompts before deleting. For non-interactive use, pass
-`--yes`. Workspace-aware commands use the configured default workspace when supported,
-or accept an explicit workspace option.
 
 ### File and Folder Operations
 
@@ -1154,21 +1159,6 @@ pydrime share test.txt -p mypass123       # Share with password
 pydrime share test.txt -e 2025-12-31      # Share with expiration
 pydrime share test.txt --allow-edit       # Allow editing
 ```
-
-### workspaces
-
-List all workspaces you have access to.
-
-```bash
-pydrime workspaces [OPTIONS]
-```
-
-**Options:**
-
-- `-k, --api-key TEXT`: Drime Cloud API key
-
-**Description:** Shows workspace name, ID, your role, and owner information for all
-workspaces you have access to.
 
 ## Development
 

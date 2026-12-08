@@ -412,13 +412,37 @@ Check storage for the configured workspace, or select one explicitly:
 Drime reports used and remaining space. PyDrime calculates total capacity as
 ``used + available`` and shows the percentage used.
 
-Drime User, Workspace, and Integrity Operations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Workspace Management
+~~~~~~~~~~~~~~~~~~~~
+
+Show the configured workspace, list workspaces, and select a workspace by ID or name:
+
+.. code-block:: bash
+
+   pydrime workspace
+   pydrime workspace list
+   pydrime workspace use Research
+   pydrime workspace show Research
+   pydrime workspace create "Research"
+   pydrime workspace rename Research "Research Team"
+   pydrime workspace avatar Research ./avatar.png
+   pydrime workspace stats Research
+   pydrime workspace roles
+   pydrime workspace delete Research
+
+Names match case-insensitively. Use an ID when names are ambiguous. ``0`` and
+``personal`` select personal storage for ``use``, ``show``, and ``stats``. Switching
+workspaces resets the current folder to root. Deleting the active team workspace returns
+the CLI to personal storage and root. Personal storage cannot be renamed, deleted, or
+assigned an avatar. Deletion requires confirmation, and non-interactive use requires
+``--yes``.
+
+Drime User and Integrity Operations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: bash
 
    pydrime whoami
-   pydrime workspace-files --workspace 123
    pydrime notifications --per-page 20 --page 1
    pydrime verify-integrity 123 --file ./report.pdf
    pydrime extract 321 --parent 0 --password
@@ -426,7 +450,6 @@ Drime User, Workspace, and Integrity Operations
 The archive password option prompts using hidden input. Do not pass archive
 passwords as command-line values. Destructive file and workspace commands prompt
 for confirmation by default; pass ``--yes`` for non-interactive use.
-
 
 Server Features
 ~~~~~~~~~~~~~~~
