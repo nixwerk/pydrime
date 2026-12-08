@@ -1,7 +1,7 @@
 [![PyPI - Version](https://img.shields.io/pypi/v/pydrime)](https://pypi.org/project/pydrime/)
 ![PyPI - Python Version](https://img.shields.io/pypi/pyversions/pydrime)
 ![PyPI - Downloads](https://img.shields.io/pypi/dm/pydrime)
-[![codecov](https://codecov.io/gh/holgern/pydrime/graph/badge.svg?token=iCHXwbjAXG)](https://codecov.io/gh/holgern/pydrime)
+[![codecov](https://codecov.io/gh/nixwerk/pydrime/graph/badge.svg?token=iCHXwbjAXG)](https://codecov.io/gh/nixwerk/pydrime)
 
 # PyDrime
 
@@ -52,7 +52,7 @@ installs syncengine as a PyDrime dependency.
 
 ```bash
 # Clone the repository
-git clone https://github.com/holgern/pydrime.git
+git clone https://github.com/nixwerk/pydrime.git
 cd pydrime
 
 # Install in editable development mode
@@ -914,7 +914,7 @@ pywebdavserver serve --backend-config drime-personal
 ```
 
 See the
-[pywebdavserver documentation](https://github.com/holgern/pydrime/tree/main/pywebdavserver)
+[pywebdavserver documentation](https://github.com/nixwerk/pydrime/tree/main/pywebdavserver)
 for more information.
 
 ### Standalone REST Server
@@ -927,7 +927,7 @@ pyrestserver serve
 ```
 
 See the
-[pyrestserver documentation](https://github.com/holgern/pydrime/tree/main/pyrestserver)
+[pyrestserver documentation](https://github.com/nixwerk/pydrime/tree/main/pyrestserver)
 for more information.
 
 ## Command Reference

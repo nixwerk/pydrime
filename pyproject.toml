@@ -15,7 +15,7 @@ license = {file = "LICENSE"}
 authors = [
     {name = "Holger Nahrstaedt", email = "nahrstaedt@gmail.com"}
 ]
-urls = { Homepage = "https://github.com/holgern/pydrime" }
+urls = { Homepage = "https://github.com/nixwerk/pydrime" }
 dependencies = [
     "click>=8.0.0",
     "cryptography>=42.0.0",

@@ -14,7 +14,7 @@ Clone the repository and install:
 
 .. code-block:: bash
 
-   git clone https://github.com/holgern/pydrime.git
+   git clone https://github.com/nixwerk/pydrime.git
    cd pydrime
 
    # Using pip
