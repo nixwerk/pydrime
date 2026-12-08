@@ -9,6 +9,7 @@ from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
 from ..output import OutputFormatter
 from ..utils import is_glob_pattern
+from .api_command_helpers import require_confirmation
 
 
 @click.command()
@@ -30,7 +31,11 @@ def mkdir(ctx: Any, name: str, parent_id: Optional[int]) -> None:
 
     try:
         client = DrimeClient(api_key=api_key)
-        result = client.create_directory(name=name, parent_id=parent_id)
+        result = client.create_directory(
+            name=name,
+            parent_id=parent_id,
+            workspace_id=config.get_default_workspace() or 0,
+        )
 
         if out.json_output:
             out.output_json(result)
@@ -87,7 +92,7 @@ def rename(
             )
 
         result = client.update_file_entry(
-            entry_id, name=new_name, description=description
+            entry_id, name=new_name, description=description, workspace_id=workspace
         )
 
         if out.json_output:
@@ -101,8 +106,13 @@ def rename(
 
 
 @click.command()
-@click.argument("entry_identifiers", nargs=-1, type=str, required=True)
+@click.argument("entry_identifiers", nargs=-1, type=str, required=False)
 @click.option("--no-trash", is_flag=True, help="Delete permanently (cannot be undone)")
+@click.option(
+    "--empty-trash",
+    is_flag=True,
+    help="Permanently delete all trashed entries",
+)
 @click.option("--yes", "-y", is_flag=True, help="Skip confirmation prompt")
 @click.option(
     "--workspace",
@@ -116,26 +126,14 @@ def rm(
     ctx: Any,
     entry_identifiers: tuple[str, ...],
     no_trash: bool,
+    empty_trash: bool,
     yes: bool,
     workspace: Optional[int],
 ) -> None:
-    """Delete one or more file or folder entries.
+    """Delete or trash file and folder entries.
 
-    ENTRY_IDENTIFIERS: One or more entry IDs, names, or glob patterns to delete
-
-    Supports numeric IDs, file/folder names, and glob patterns (*, ?, []).
-    Names and patterns are resolved in the current working directory.
-
-    Examples:
-        pydrime rm 480424796                    # Delete by ID
-        pydrime rm test1.txt                    # Delete by name
-        pydrime rm drime_test                   # Delete folder by name
-        pydrime rm test1.txt test2.txt          # Delete multiple files
-        pydrime rm 480424796 drime_test         # Mix IDs and names
-        pydrime rm "*.log"                      # Delete all .log files
-        pydrime rm "temp*"                      # Delete entries starting with temp
-        pydrime rm --no-trash test1.txt         # Permanent deletion
-        pydrime rm -w 5 test.txt                # Delete in workspace 5
+    ENTRY_IDENTIFIERS: Entry IDs, names, or glob patterns. Omit them with
+    --empty-trash to permanently remove all trashed entries.
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
@@ -145,87 +143,97 @@ def rm(
         out.info("Run 'pydrime init' to configure your API key")
         ctx.exit(1)
 
-    # Use default workspace if none specified
     if workspace is None:
         workspace = config.get_default_workspace() or 0
+
+    if empty_trash and entry_identifiers:
+        out.error("Do not provide entry identifiers with --empty-trash")
+        ctx.exit(1)
 
     try:
         client = DrimeClient(api_key=api_key)
         current_folder = config.get_current_folder()
-
-        # Resolve all identifiers to entry IDs
         entry_ids: list[int] = []
-        for identifier in entry_identifiers:
-            try:
-                # Check if identifier is a glob pattern
-                if is_glob_pattern(identifier):
-                    # Resolve glob pattern to matching entries
-                    matching_entries = client.resolve_entries_by_pattern(
-                        pattern=identifier,
-                        parent_id=current_folder,
-                        workspace_id=workspace,
-                    )
-                    if not matching_entries:
-                        out.warning(f"No entries match pattern '{identifier}'")
-                        continue
-                    if not out.quiet:
-                        out.info(
-                            f"Pattern '{identifier}' matched {len(matching_entries)} "
-                            f"entries: {', '.join(e.name for e in matching_entries)}"
+
+        if not empty_trash:
+            for identifier in entry_identifiers:
+                try:
+                    if is_glob_pattern(identifier):
+                        matching_entries = client.resolve_entries_by_pattern(
+                            pattern=identifier,
+                            parent_id=current_folder,
+                            workspace_id=workspace,
                         )
-                    entry_ids.extend(e.id for e in matching_entries)
-                # Check if identifier is a path (contains /)
-                elif "/" in identifier:
-                    entry_id = client.resolve_path_to_id(
-                        path=identifier,
-                        workspace_id=workspace,
-                    )
-                    if not out.quiet:
-                        out.info(f"Resolved '{identifier}' to entry ID: {entry_id}")
-                    entry_ids.append(entry_id)
-                else:
-                    entry_id = client.resolve_entry_identifier(
-                        identifier=identifier,
-                        parent_id=current_folder,
-                        workspace_id=workspace,
-                    )
-                    if not out.quiet and not identifier.isdigit():
-                        out.info(f"Resolved '{identifier}' to entry ID: {entry_id}")
-                    entry_ids.append(entry_id)
-            except DrimeNotFoundError as e:
-                out.error(str(e))
-                ctx.exit(1)
+                        if not matching_entries:
+                            out.warning(f"No entries match pattern '{identifier}'")
+                            continue
+                        if not out.quiet:
+                            names = ", ".join(entry.name for entry in matching_entries)
+                            out.info(
+                                f"Pattern '{identifier}' matched "
+                                f"{len(matching_entries)} entries: {names}"
+                            )
+                        entry_ids.extend(entry.id for entry in matching_entries)
+                    elif "/" in identifier:
+                        entry_id = client.resolve_path_to_id(
+                            path=identifier, workspace_id=workspace
+                        )
+                        entry_ids.append(entry_id)
+                        if not out.quiet:
+                            out.info(f"Resolved '{identifier}' to entry ID: {entry_id}")
+                    else:
+                        entry_id = client.resolve_entry_identifier(
+                            identifier=identifier,
+                            parent_id=current_folder,
+                            workspace_id=workspace,
+                        )
+                        entry_ids.append(entry_id)
+                        if not out.quiet and not identifier.isdigit():
+                            out.info(f"Resolved '{identifier}' to entry ID: {entry_id}")
+                except DrimeNotFoundError as exc:
+                    out.error(str(exc))
+                    ctx.exit(1)
 
-        if not entry_ids:
-            out.warning("No entries to delete.")
-            return
+            if not entry_ids:
+                out.warning("No entries to delete.")
+                return
 
-        # Confirm deletion
-        action = "permanently delete" if no_trash else "move to trash"
-        if (
-            not yes
-            and not out.quiet
-            and not click.confirm(
-                f"Are you sure you want to {action} {len(entry_ids)} item(s)?"
-            )
-        ):
+        action = (
+            "empty the trash"
+            if empty_trash
+            else "permanently delete"
+            if no_trash
+            else "move to trash"
+        )
+        confirmation = (
+            "Are you sure you want to permanently delete all trashed entries?"
+            if empty_trash
+            else f"Are you sure you want to {action} {len(entry_ids)} item(s)?"
+        )
+        if not require_confirmation(ctx, out, yes, confirmation, action):
             out.warning("Deletion cancelled.")
             return
 
-        result = client.delete_file_entries(
-            entry_ids, delete_forever=no_trash, workspace_id=workspace
-        )
+        if empty_trash:
+            result = client.delete_file_entries(
+                [], delete_forever=True, workspace_id=workspace, empty_trash=True
+            )
+        else:
+            result = client.delete_file_entries(
+                entry_ids, delete_forever=no_trash, workspace_id=workspace
+            )
 
         if out.json_output:
             out.output_json(result)
+        elif empty_trash:
+            out.success("Emptied trash")
+        elif no_trash:
+            out.success(f"Permanently deleted {len(entry_ids)} item(s)")
         else:
-            if no_trash:
-                out.success(f"✓ Permanently deleted {len(entry_ids)} item(s)")
-            else:
-                out.success(f"✓ Moved {len(entry_ids)} item(s) to trash")
+            out.success(f"Moved {len(entry_ids)} item(s) to trash")
 
-    except DrimeAPIError as e:
-        out.error(str(e))
+    except DrimeAPIError as exc:
+        out.error(str(exc))
         ctx.exit(1)
 
 

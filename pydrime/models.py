@@ -757,7 +757,11 @@ class FileEntryPermissions:
 
 @dataclass
 class FileEntry:
-    """File entry information from Drime API."""
+    """File entry information from Drime API.
+
+    ``hash`` is Drime's opaque provider identifier. ``file_hash`` is the
+    content hash supplied by Drime, when available.
+    """
 
     id: int
     name: str
@@ -785,6 +789,10 @@ class FileEntry:
 
     # Additional fields
     file_size_formatted: Optional[str] = None
+    file_hash: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    client_last_modified: Optional[int] = None
+    captured_at: Optional[str] = None
 
     _EXPECTED_FIELDS = {
         "id",
@@ -810,6 +818,10 @@ class FileEntry:
         "users",
         "tags",
         "permissions",
+        "file_hash",
+        "thumbnail_url",
+        "client_last_modified",
+        "captured_at",
         "file_size_formatted",
     }
 
@@ -819,6 +831,10 @@ class FileEntry:
         _validate_field(data, "id", int, "FileEntry", required=True)
         _validate_field(data, "name", str, "FileEntry", required=True)
         _validate_field(data, "type", str, "FileEntry", required=True)
+        _validate_field(data, "file_hash", str, "FileEntry", required=False)
+        _validate_field(data, "thumbnail_url", str, "FileEntry", required=False)
+        _validate_field(data, "client_last_modified", int, "FileEntry", required=False)
+        _validate_field(data, "captured_at", str, "FileEntry", required=False)
         _check_unexpected_fields(data, cls._EXPECTED_FIELDS, "FileEntry")
 
         # Parse nested objects
@@ -853,6 +869,10 @@ class FileEntry:
             tags=tags,
             permissions=permissions,
             file_size_formatted=data.get("file_size_formatted"),
+            file_hash=data.get("file_hash"),
+            thumbnail_url=data.get("thumbnail_url"),
+            client_last_modified=data.get("client_last_modified"),
+            captured_at=data.get("captured_at"),
         )
 
     @property

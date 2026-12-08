@@ -841,10 +841,17 @@ class DuplicateHandler:
     def _handle_rename(self, duplicate_name: str, relative_path: str) -> None:
         """Request a new basename and preserve the original parent path."""
         try:
-            new_name = self.client.get_available_name(
-                duplicate_name, workspace_id=self.workspace_id
-            )
             parent = PurePosixPath(relative_path).parent
+            parent_id = (
+                self._resolve_parent_folder_id(str(parent))
+                if parent != PurePosixPath(".")
+                else self.parent_id
+            )
+            new_name = self.client.get_available_name(
+                duplicate_name,
+                parent_id=parent_id,
+                workspace_id=self.workspace_id,
+            )
             new_relative_path = (
                 str(parent / new_name) if parent != PurePosixPath(".") else new_name
             )

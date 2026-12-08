@@ -687,6 +687,71 @@ class TestFileEntry:
         assert file_entry.display_name == "test.txt"
         assert folder_entry.display_name == "[D] test.txt"
 
+    def test_optional_drime_metadata_and_opaque_hash(self):
+        data = {
+            "id": 42,
+            "name": "report.pdf",
+            "type": "file",
+            "hash": "opaque-download-id",
+            "file_hash": "sha256-content-hash",
+            "thumbnail_url": "https://example.test/thumbnail",
+            "client_last_modified": 1760000000000,
+            "captured_at": "2025-11-19T20:48:22Z",
+        }
+
+        entry = FileEntry.from_dict(data)
+
+        assert entry.hash == "opaque-download-id"
+        assert entry.file_hash == "sha256-content-hash"
+        assert entry.thumbnail_url == "https://example.test/thumbnail"
+        assert entry.client_last_modified == 1760000000000
+        assert entry.captured_at == "2025-11-19T20:48:22Z"
+
+        legacy_entry = FileEntry(
+            id=1,
+            name="legacy.txt",
+            file_name="legacy.txt",
+            mime="text/plain",
+            file_size=0,
+            parent_id=None,
+            created_at="",
+            type="file",
+            extension="txt",
+            hash="legacy-opaque-id",
+            url="",
+        )
+        assert legacy_entry.file_hash is None
+        assert legacy_entry.thumbnail_url is None
+        assert legacy_entry.client_last_modified is None
+        assert legacy_entry.captured_at is None
+
+    def test_optional_metadata_fields_are_schema_known_and_typed(self):
+        SchemaValidationWarning.clear_warnings()
+        SchemaValidationWarning.enable()
+        data = {
+            "id": 1,
+            "name": "file.txt",
+            "type": "file",
+            "file_hash": "sha256-content-hash",
+            "thumbnail_url": "https://example.test/thumbnail",
+            "client_last_modified": 1760000000000,
+            "captured_at": "2025-11-19T20:48:22Z",
+        }
+        try:
+            FileEntry.from_dict(data)
+            assert not SchemaValidationWarning.has_warnings()
+
+            data["file_hash"] = 42
+            FileEntry.from_dict(data)
+            warnings = SchemaValidationWarning.get_warnings()
+            assert any(
+                "file_hash" in warning and "Type mismatch" in warning
+                for warning in warnings
+            )
+        finally:
+            SchemaValidationWarning.disable()
+            SchemaValidationWarning.clear_warnings()
+
 
 class TestFileEntryUser:
     """Tests for FileEntryUser model."""

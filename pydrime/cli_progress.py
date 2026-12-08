@@ -17,6 +17,7 @@ from rich.progress import (
     TimeElapsedColumn,
     TransferSpeedColumn,
 )
+from syncengine import SyncResult  # type: ignore[import-not-found]
 from syncengine.engine import SyncEngine  # type: ignore[import-not-found]
 from syncengine.modes import SyncMode  # type: ignore[import-not-found]
 from syncengine.pair import SyncPair  # type: ignore[import-not-found]
@@ -392,7 +393,7 @@ def run_sync_with_progress(
     start_delay: float,
     out: Optional[OutputFormatter] = None,
     initial_sync_preference: Optional[Any] = None,
-) -> dict[str, Any]:
+) -> SyncResult:
     """Run sync with a Rich progress display.
 
     This function creates a progress display context and runs the sync
@@ -412,7 +413,7 @@ def run_sync_with_progress(
         initial_sync_preference: Optional preference for initial sync behavior
 
     Returns:
-        Dictionary with sync statistics
+        SyncResult with sync statistics
     """
     # For dry-run, don't show progress bar (just text output)
     if dry_run:
@@ -492,7 +493,7 @@ def _show_remote_status_before_sync(
                 # Nested path
                 try:
                     remote_folder_id = engine.client.resolve_path_to_id(
-                        effective_remote_name, workspace_id=pair.storage_id
+                        effective_remote_name, storage_id=pair.storage_id
                     )
                 except Exception:
                     pass

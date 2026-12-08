@@ -641,13 +641,17 @@ Delete one or more file or folder entries.
 
 **Options:**
 
-* ``--permanent`` - Delete permanently (cannot be undone)
+* ``--no-trash`` - Delete specified entries permanently (cannot be undone)
+* ``--empty-trash`` - Permanently delete all trashed entries
+* ``-y, --yes`` - Skip the confirmation prompt
+* ``-w, --workspace INTEGER`` - Workspace ID (uses configured default if omitted)
 * ``-k, --api-key TEXT`` - Drime Cloud API key
 
 **Description:**
 
-Moves entries to trash or deletes them permanently. Requires confirmation before deletion.
-Supports both numeric IDs and file/folder names resolved in the current working directory.
+Moves entries to trash by default. ``--no-trash`` permanently deletes the selected
+entries, and ``--empty-trash`` permanently empties the trash. Destructive operations
+require confirmation. Pass ``--yes`` for non-interactive use.
 
 **Examples:**
 
@@ -656,17 +660,11 @@ Supports both numeric IDs and file/folder names resolved in the current working 
    # Move to trash by ID
    pydrime rm 12345
 
-   # Delete by name
-   pydrime rm test.txt
+   # Delete permanently after confirmation
+   pydrime rm 12345 --no-trash
 
-   # Delete folder by name
-   pydrime rm drime_test
-
-   # Delete multiple files (mix IDs and names)
-   pydrime rm 12345 test.txt folder_name
-
-   # Delete permanently
-   pydrime rm 12345 --permanent
+   # Permanently empty the trash in a script
+   pydrime rm --empty-trash --yes
 
 share
 ~~~~~
@@ -950,13 +948,18 @@ Sync files between local directory and Drime Cloud.
 * ``--start-delay FLOAT`` - Delay in seconds between starting each parallel operation (default: 0.0)
 * ``-k, --api-key TEXT`` - Drime Cloud API key
 
-**Sync Modes:**
+**Canonical Sync Modes:**
 
-* ``twoWay`` (``tw``) - Mirror every action in both directions
-* ``localToCloud`` (``ltc``) - Mirror local actions to cloud only
-* ``localBackup`` (``lb``) - Upload to cloud, never delete
-* ``cloudToLocal`` (``ctl``) - Mirror cloud actions to local only
-* ``cloudBackup`` (``cb``) - Download from cloud, never delete
+* ``twoWay`` - Mirror changes in both directions
+* ``sourceToDestination`` - Apply local changes to Drime only
+* ``sourceBackup`` - Upload local changes without deleting remote entries
+* ``destinationToSource`` - Apply Drime changes locally only
+* ``destinationBackup`` - Download remote changes without deleting local entries
+
+Pydrime also accepts these legacy aliases: ``tw`` for ``twoWay``; ``std`` and
+``localToCloud`` for ``sourceToDestination``; ``sb`` and ``localBackup`` for
+``sourceBackup``; ``dts`` and ``cloudToLocal`` for ``destinationToSource``; and
+``db`` and ``cloudBackup`` for ``destinationBackup``.
 
 **Description:**
 
@@ -1067,7 +1070,7 @@ setting up complex sync configurations or running multiple sync operations at on
        "workspace": 5,
        "local": "/home/user/docs",
        "remote": "Documents",
-       "syncMode": "localBackup"
+       "syncMode": "sourceBackup"
      }
    ]
 
@@ -1082,7 +1085,7 @@ setting up complex sync configurations or running multiple sync operations at on
 +----------------------+-----------------------------------------------------------+
 | ``remote``           | Remote destination path (required)                        |
 +----------------------+-----------------------------------------------------------+
-| ``syncMode``         | Sync mode: twoWay, localToCloud, localBackup, etc.        |
+| ``syncMode``         | Canonical mode e.g. ``twoWay``                            |
 +----------------------+-----------------------------------------------------------+
 | ``disableLocalTrash``| If true, permanently delete local files (default: false)  |
 +----------------------+-----------------------------------------------------------+
@@ -1091,7 +1094,11 @@ setting up complex sync configurations or running multiple sync operations at on
 | ``excludeDotFiles``  | If true, exclude all dotfiles (default: false)            |
 +----------------------+-----------------------------------------------------------+
 
+Use canonical names in new configurations. The JSON ``storage`` field selects a
+workspace by ID or name. ``workspace`` is accepted as a legacy alias.
+
 **Examples:**
+
 
 .. code-block:: bash
 
@@ -1101,15 +1108,15 @@ setting up complex sync configurations or running multiple sync operations at on
 
    # Literal sync pairs with explicit modes
    pydrime sync /home/user/docs:twoWay:/Documents
-   pydrime sync /home/user/pics:localToCloud:/Pictures
-   pydrime sync ./local:localBackup:/Backup
-   pydrime sync ./data:cloudToLocal:/CloudData
-   pydrime sync ./archive:cloudBackup:/Archive
+   pydrime sync /home/user/pics:sourceToDestination:/Pictures
+   pydrime sync ./local:sourceBackup:/Backup
+   pydrime sync ./data:destinationToSource:/CloudData
+   pydrime sync ./archive:destinationBackup:/Archive
 
    # With abbreviations
    pydrime sync /home/user/pics:tw:/Pictures
-   pydrime sync ./backup:ltc:/CloudBackup
-   pydrime sync ./local:lb:/Backup
+   pydrime sync ./backup:std:/CloudBackup
+   pydrime sync ./local:sb:/Backup
 
    # Other options
    pydrime sync . -w 5                          # Sync in workspace 5
@@ -1325,18 +1332,21 @@ Display storage space usage information.
 
 **Options:**
 
+* ``-w, --workspace INTEGER`` - Workspace ID (uses configured default if omitted)
 * ``-k, --api-key TEXT`` - Drime Cloud API key
 
 **Description:**
 
-Shows how much storage you've used and how much is available, including
-a percentage usage indicator.
+Shows used and remaining space for the selected or configured workspace. Drime's
+``available`` value is remaining capacity, so total capacity is ``used + available``;
+the percentage is calculated against that total.
 
 **Example:**
 
 .. code-block:: bash
 
    pydrime usage
+   pydrime usage --workspace 123
 
 find-duplicates
 ~~~~~~~~~~~~~~~
@@ -1648,3 +1658,59 @@ By default, files are moved to trash. Use ``--no-trash`` to delete permanently.
       pip install pyrestserver
 
    See their respective documentation for usage instructions.
+
+User, Workspace, and File API Commands
+--------------------------------------
+
+Use the user and workspace commands to inspect the authenticated account, manage
+workspaces, upload an avatar image, and page through notifications:
+
+.. code-block:: bash
+
+   pydrime whoami
+   pydrime workspace-get 123
+   pydrime workspace-create "Research"
+   pydrime workspace-update 123 --name "Research Team"
+   pydrime workspace-delete 123
+   pydrime workspace-avatar 123 avatar.png
+   pydrime workspace-roles
+   pydrime workspace-files --workspace 123
+   pydrime notifications --per-page 20 --page 2
+
+``workspace-delete`` prompts before deleting. Use ``--yes`` to skip the prompt in
+non-interactive operation. Commands with a workspace option use the configured
+default workspace when one is available.
+
+File and folder commands include:
+
+.. code-block:: bash
+
+   pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
+   pydrime metadata 123 --last-modified 1760000000000
+   pydrime metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
+   pydrime mv report.pdf 456
+   pydrime cp report.pdf 789
+   pydrime restore 123 124
+   pydrime hash-check ./report.pdf --workspace 123
+   pydrime verify-integrity 123 --file ./report.pdf
+   pydrime verify-integrity 123 --sha256 SHA256_HEX
+   pydrime extract 321 --parent 0 --password
+   pydrime folder-count 456
+   pydrime folder-path FOLDER_HASH
+   pydrime available-name "report.pdf" --parent 456 --workspace 123
+   pydrime tags report
+   pydrime backups 123 --workspace 123
+   pydrime convert --url SOURCE_URL --filename report.docx --format pdf
+
+``mv`` takes one or more source entries followed by the destination folder. ``cp``
+can take an optional destination as its final argument. ``verify-integrity``
+requires exactly one of ``--file`` or ``--sha256``. ``extract --password`` prompts
+for an archive password using hidden input. Do not pass archive passwords as
+command-line values.
+
+``hash-check`` computes SHA-256 from the local file. ``verify-integrity`` compares
+a file entry with a SHA-256 digest. Drime's ``hash`` is an opaque download
+identifier, not a content digest. ``file_hash`` is separate content metadata when
+Drime supplies it. The sync adapter maps the opaque value to syncengine's
+``download_id`` and does not advertise verified content-hash capability until the
+listing behavior is verified end to end.

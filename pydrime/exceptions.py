@@ -40,11 +40,23 @@ Or catch specific exceptions for fine-grained error handling:
 class DrimeAPIError(Exception):
     """Base exception for all Drime API errors.
 
-    All other Drime exceptions inherit from this class, allowing
-    users to catch all API-related errors with a single handler.
+    All other Drime exceptions inherit from this class, allowing users to catch
+    API errors with a single handler. HTTP metadata is retained for adapters
+    that need to classify remote failures.
     """
 
-    pass
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        status_code: int | None = None,
+        response_body: str | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.response_body = response_body
+        self.retry_after = retry_after
 
 
 class DrimeConfigError(DrimeAPIError):

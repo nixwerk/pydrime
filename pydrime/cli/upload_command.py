@@ -284,7 +284,7 @@ def upload(
             effective_remote_path = source_path.name
 
         # Wrap client in adapter for syncengine compatibility
-        adapted_client = _DrimeClientAdapter(client)
+        adapted_client = _DrimeClientAdapter(client, workspace_id=workspace)
 
         # Create sync pair for upload
         # Try with parent_id first (syncengine >= 0.2.2)

@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Compatibility
+
+- Require Python 3.10 or newer and `syncengine>=0.4.0,<0.5`.
+- Use syncengine 0.4 canonical sync mode names and retain the documented pydrime legacy
+  aliases.
+
+### Features
+
+- Add Drime user, workspace, notification, file, folder, metadata, move, duplicate,
+  restore, archive extraction, tag, backup-history, conversion, and integrity operations
+  to the API and CLI.
+- Add workspace-aware storage usage and file statistics.
+
+### Safety
+
+- Require confirmation for destructive file and workspace operations. Use `--yes` for
+  non-interactive deletion, and enter archive passwords through hidden prompts.
+
+### Documentation
+
+- Distinguish Drime's opaque `hash`, optional content `file_hash`, and syncengine's
+  `download_id`. Document SHA-256 integrity verification.
+- Defer VaultConfig adoption and credential migration to a separate follow-up. This
+  release retains the existing vault configuration behavior.
+
 ## 0.6.1
 
 ### ⛰️ Features

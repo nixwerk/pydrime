@@ -11,6 +11,22 @@ from ..output import OutputFormatter
 
 # Import command modules
 from .download_command import download
+from .files_api_commands import (
+    available_name,
+    backups,
+    convert,
+    cp,
+    extract,
+    file_update,
+    folder_count,
+    folder_path,
+    hash_check,
+    metadata,
+    mv,
+    restore,
+    tags,
+    verify_integrity,
+)
 from .file_management_commands import mkdir, rename, rm, share
 from .info_commands import pwd, stat
 from .init_command import init
@@ -23,6 +39,17 @@ from .upload_command import upload
 from .utility_commands import cd, find_duplicates, status, usage, validate
 from .vault_commands import vault
 from .workspace_commands import folders, workspace, workspaces
+from .workspace_api_commands import (
+    notifications,
+    whoami,
+    workspace_avatar,
+    workspace_create,
+    workspace_delete,
+    workspace_files,
+    workspace_get,
+    workspace_roles,
+    workspace_update,
+)
 
 
 @click.group()
@@ -104,6 +131,15 @@ main.add_command(starred)
 # Workspace commands
 main.add_command(workspace)
 main.add_command(workspaces)
+main.add_command(whoami)
+main.add_command(workspace_get)
+main.add_command(workspace_create)
+main.add_command(workspace_update)
+main.add_command(workspace_delete)
+main.add_command(workspace_avatar)
+main.add_command(workspace_roles)
+main.add_command(workspace_files)
+main.add_command(notifications)
 main.add_command(folders)
 
 # File management commands
@@ -111,6 +147,20 @@ main.add_command(mkdir)
 main.add_command(rename)
 main.add_command(rm)
 main.add_command(share)
+main.add_command(file_update)
+main.add_command(metadata)
+main.add_command(mv)
+main.add_command(cp)
+main.add_command(restore)
+main.add_command(hash_check)
+main.add_command(verify_integrity)
+main.add_command(extract)
+main.add_command(folder_count)
+main.add_command(folder_path)
+main.add_command(available_name)
+main.add_command(tags)
+main.add_command(backups)
+main.add_command(convert)
 
 # Upload/download/sync commands
 main.add_command(upload)

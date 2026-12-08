@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import ssl
 import tempfile
 import time
@@ -337,6 +338,17 @@ def _normalize_duplicate_names(value: object) -> list[str]:
     return names
 
 
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+def _validate_sha256(digest: str) -> None:
+    """Validate a hexadecimal SHA-256 digest."""
+    if not _SHA256_RE.fullmatch(digest):
+        raise ValueError(
+            "SHA-256 digest must contain exactly 64 hexadecimal characters"
+        )
+
+
 class DrimeClient(SharingMixin):
     """Client for interacting with Drime Cloud API."""
 
@@ -544,48 +556,62 @@ class DrimeClient(SharingMixin):
         status_code = e.response.status_code
 
         # Handle common HTTP status codes with user-friendly messages
+        response_body = e.response.text
         if status_code == 401:
             raise DrimeAuthenticationError(
-                "Invalid API key or unauthorized access"
+                "Invalid API key or unauthorized access",
+                status_code=status_code,
+                response_body=response_body,
             ) from e
-        elif status_code == 403:
+        if status_code == 403:
             raise DrimePermissionError(
-                "Access forbidden - check your permissions"
+                "Access forbidden - check your permissions",
+                status_code=status_code,
+                response_body=response_body,
             ) from e
-        elif status_code == 404:
-            raise DrimeNotFoundError("Resource not found") from e
-        elif status_code == 429:
+        if status_code == 404:
+            raise DrimeNotFoundError(
+                "Resource not found",
+                status_code=status_code,
+                response_body=response_body,
+            ) from e
+        if status_code == 429:
+            retry_after_header = e.response.headers.get("Retry-After")
+            try:
+                retry_after = float(retry_after_header) if retry_after_header else None
+            except ValueError:
+                retry_after = None
             rate_error = DrimeRateLimitError(
-                "Rate limit exceeded - please try again later"
+                "Rate limit exceeded - please try again later",
+                status_code=status_code,
+                response_body=response_body,
+                retry_after=retry_after,
             )
-            # Always retry rate limits if we haven't exhausted retries
             should_retry = attempt < self.max_retries
             return (rate_error, should_retry)
-        else:
-            error_msg = f"API request failed with status {status_code}"
 
-            # Try to extract more details from response body
-            try:
-                if e.response.content:
-                    error_data = e.response.json()
-                    if isinstance(error_data, dict):
-                        # Try to extract error message from common fields
-                        msg = (
-                            error_data.get("message")
-                            or error_data.get("error")
-                            or error_data.get("detail")
-                        )
-                        if msg:
-                            error_msg = f"{error_msg}: {msg}"
-            except Exception:
-                # If we can't parse the error response, use the
-                # status-based message
-                pass
+        error_msg = f"API request failed with status {status_code}"
+        try:
+            if e.response.content:
+                error_data = e.response.json()
+                if isinstance(error_data, dict):
+                    msg = (
+                        error_data.get("message")
+                        or error_data.get("error")
+                        or error_data.get("detail")
+                    )
+                    if msg:
+                        error_msg = f"{error_msg}: {msg}"
+        except Exception:
+            pass
 
-            error: Exception = DrimeAPIError(error_msg)
-            # Retry on 5xx server errors
-            should_retry = 500 <= status_code < 600 and attempt < self.max_retries
-            return (error, should_retry)
+        error = DrimeAPIError(
+            error_msg,
+            status_code=status_code,
+            response_body=response_body,
+        )
+        should_retry = 500 <= status_code < 600 and attempt < self.max_retries
+        return (error, should_retry)
 
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> Any:
         """Make an API request with retry logic.
@@ -653,11 +679,11 @@ class DrimeClient(SharingMixin):
                 if should_retry:
                     # Special handling for rate limits: use Retry-After header
                     if isinstance(error, DrimeRateLimitError):
-                        retry_after = e.response.headers.get("Retry-After")
-                        if retry_after and retry_after.isdigit():
-                            delay = float(retry_after)
-                        else:
-                            delay = self._calculate_retry_delay(attempt)
+                        delay = (
+                            error.retry_after
+                            if error.retry_after is not None
+                            else self._calculate_retry_delay(attempt)
+                        )
                     else:
                         delay = self._calculate_retry_delay(attempt)
                     time.sleep(delay)
@@ -848,37 +874,43 @@ class DrimeClient(SharingMixin):
     def get_available_name(
         self,
         name: str,
+        parent_id: int | None = None,
         workspace_id: int = 0,
     ) -> str:
-        """Get an available name for a file/folder when there's a duplicate.
+        """Return an available name in the requested folder and workspace.
 
-        Args:
-            name: Original name that conflicts
-            workspace_id: ID of the workspace
+        Parameters
+        ----------
+        name : str
+            Original filename or folder name.
+        parent_id : int or None, default=None
+            Parent folder identifier, or None for the workspace root.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Returns:
-            Available name (e.g., "file (1).txt" if "file.txt" exists)
+        Returns
+        -------
+        str
+            Suggested unique name.
 
-        Raises:
-            DrimeAPIError: If request fails
-
-        Example:
-            >>> new_name = client.get_available_name("document.pdf", workspace_id=0)
-            >>> print(new_name)  # "document (1).pdf"
+        Raises
+        ------
+        DrimeAPIError
+            If the response does not contain a suggested name or the request fails.
         """
-        payload = {
-            "name": name,
-            "workspaceId": workspace_id,
-        }
         response: dict[str, Any] = self._request(
-            "POST", "/entry/getAvailableName", json=payload
+            "POST",
+            "/entry/getAvailableName",
+            json={
+                "name": name,
+                "parentId": parent_id,
+                "workspaceId": workspace_id,
+            },
         )
-        available_name = response.get("available")
-        if not available_name or not isinstance(available_name, str):
+        available_name = response.get("name")
+        if not isinstance(available_name, str) or not available_name:
             raise DrimeAPIError(f"Could not get available name for '{name}'")
-        # After the isinstance check, available_name is confirmed to be str
-        result: str = available_name
-        return result
+        return available_name
 
     def upload_file_simple(
         self,
@@ -1606,7 +1638,7 @@ class DrimeClient(SharingMixin):
         if entry_type:
             params["type"] = entry_type
         if parent_ids:
-            params["parentIds"] = ",".join(map(str, parent_ids))
+            params["parentIds"] = parent_ids
         if folder_id:
             params["folderId"] = folder_id
         if page_id:
@@ -1621,18 +1653,30 @@ class DrimeClient(SharingMixin):
         return self._request("GET", endpoint, params=params)
 
     def get_file_entry(self, entry_id: int, workspace_id: int = 0) -> Any:
-        """Get a single file entry by ID.
+        """Get details for a file or folder entry.
 
-        Args:
-            entry_id: ID of the file entry to retrieve
-            workspace_id: Workspace ID (default: 0 for personal)
+        Parameters
+        ----------
+        entry_id : int
+            File entry identifier.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Returns:
-            File entry object with all fields including 'users' and 'file_size'
+        Returns
+        -------
+        Any
+            Raw API response containing the entry model.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/{entry_id}"
-        params: dict[str, Any] = {"workspaceId": workspace_id}
-        return self._request("GET", endpoint, params=params)
+        return self._request(
+            "GET",
+            f"/file-entries/{entry_id}/model",
+            params={"workspaceId": workspace_id},
+        )
 
     def rename_file_entry(
         self,
@@ -1641,34 +1685,34 @@ class DrimeClient(SharingMixin):
         initial_name: str | None = None,
         workspace_id: int = 0,
     ) -> Any:
-        """Rename a file or folder entry.
+        """Rename an entry, retaining the legacy method signature.
 
-        Automatically invalidates the folder path cache if the renamed entry
-        is a folder.
+        Parameters
+        ----------
+        entry_id : int
+            File entry identifier.
+        new_name : str
+            New entry name.
+        initial_name : str or None, optional
+            Retained for compatibility; the current endpoint does not accept it.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Args:
-            entry_id: ID of the entry to rename
-            new_name: New name for the entry
-            initial_name: Original name of the entry (optional, for validation)
-            workspace_id: Workspace ID (default: 0 for personal)
+        Returns
+        -------
+        Any
+            Raw API response.
 
-        Returns:
-            Response with 'status' and 'fileEntry' keys
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/{entry_id}"
-        params = {"workspaceId": workspace_id, "_method": "PUT"}
-        data: dict[str, Any] = {"name": new_name}
-
-        if initial_name:
-            data["initialName"] = initial_name
-
-        result = self._request("POST", endpoint, params=params, json=data)
-
-        # Invalidate folder path cache - the entry might be a folder
-        # and its path has changed
-        self.invalidate_folder_by_id(entry_id, workspace_id)
-
-        return result
+        return self.update_file_entry(
+            entry_id,
+            name=new_name,
+            workspace_id=workspace_id,
+        )
 
     def update_file_entry(
         self,
@@ -1677,70 +1721,200 @@ class DrimeClient(SharingMixin):
         description: str | None = None,
         workspace_id: int = 0,
     ) -> Any:
-        """Update an existing file entry.
+        """Update a file or folder name or description.
 
-        Automatically invalidates the folder path cache if the entry name
-        is changed and the entry is a folder.
+        Parameters
+        ----------
+        entry_id : int
+            File entry identifier.
+        name : str or None, optional
+            Replacement name.
+        description : str or None, optional
+            Replacement description.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Args:
-            entry_id: ID of the entry to update
-            name: New name for the entry
-            description: New description for the entry
-            workspace_id: Workspace ID (default: 0 for personal)
+        Returns
+        -------
+        Any
+            Raw API response containing the updated entry.
 
-        Returns:
-            Response with 'status' and 'fileEntry' keys
+        Raises
+        ------
+        ValueError
+            If neither name nor description is provided.
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/{entry_id}?workspaceId={workspace_id}"
-        data: dict[str, Any] = {
-            "workspaceId": workspace_id,
-        }
+        payload: dict[str, Any] = {}
+        if name is not None:
+            payload["name"] = name
+        if description is not None:
+            payload["description"] = description
+        if not payload:
+            raise ValueError("At least one field must be provided")
 
-        if name:
-            data["name"] = name
-        if description:
-            data["description"] = description
-
-        result = self._request("PUT", endpoint, json=data)
-
-        # If name was changed, invalidate folder path cache
-        if name:
+        result = self._request(
+            "PUT",
+            f"/file-entries/{entry_id}",
+            params={"workspaceId": workspace_id},
+            json=payload,
+        )
+        if name is not None:
             self.invalidate_folder_by_id(entry_id, workspace_id)
-
         return result
+
+    def set_file_metadata(
+        self,
+        entry_id: int,
+        *,
+        last_modified: int | None = None,
+        exif_data: dict[str, Any] | str | None = None,
+        live_photo_cid: str | None = None,
+    ) -> Any:
+        """Set file modification time, EXIF data, or Live Photo metadata.
+
+        Parameters
+        ----------
+        entry_id : int
+            File entry identifier.
+        last_modified : int or None, optional
+            Original modification time as Unix epoch milliseconds.
+        exif_data : dict, str, or None, optional
+            EXIF data to merge into the entry.
+        live_photo_cid : str or None, optional
+            Live Photo content identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response.
+
+        Raises
+        ------
+        ValueError
+            If no metadata field is provided.
+        DrimeAPIError
+            If the API request fails.
+        """
+        payload: dict[str, Any] = {}
+        if last_modified is not None:
+            payload["lastModified"] = last_modified
+        if exif_data is not None:
+            payload["exifData"] = exif_data
+        if live_photo_cid is not None:
+            payload["livePhotoCID"] = live_photo_cid
+        if not payload:
+            raise ValueError("At least one metadata field must be provided")
+        return self._request(
+            "POST",
+            f"/file-entries/{entry_id}/metadata",
+            json=payload,
+        )
+
+    def check_file_hash(self, file_hash: str, workspace_id: int = 0) -> Any:
+        """Check whether a SHA-256 content hash already exists.
+
+        Parameters
+        ----------
+        file_hash : str
+            64-character hexadecimal SHA-256 digest.
+        workspace_id : int, default=0
+            Workspace identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response indicating whether a match exists.
+
+        Raises
+        ------
+        ValueError
+            If the digest is not a 64-character hexadecimal SHA-256 value.
+        DrimeAPIError
+            If the API request fails.
+        """
+        _validate_sha256(file_hash)
+        return self._request(
+            "POST",
+            "/file-entries/hash/check",
+            json={"fileHash": file_hash, "workspaceId": workspace_id},
+        )
+
+    def verify_file_integrity(self, entry_id: int, sha256: str) -> Any:
+        """Compare a file's stored content hash with a SHA-256 digest.
+
+        Parameters
+        ----------
+        entry_id : int
+            File entry identifier.
+        sha256 : str
+            Expected 64-character hexadecimal SHA-256 digest.
+
+        Returns
+        -------
+        Any
+            Raw API response containing verification information.
+
+        Raises
+        ------
+        ValueError
+            If the digest is not a 64-character hexadecimal SHA-256 value.
+        DrimeAPIError
+            If the API request fails.
+        """
+        _validate_sha256(sha256)
+        return self._request(
+            "POST",
+            f"/file-entries/{entry_id}/verify-integrity",
+            json={"sha256": sha256},
+        )
 
     def delete_file_entries(
         self,
         entry_ids: list[int],
         delete_forever: bool = False,
-        workspace_id: int = 0,
+        workspace_id: int | None = None,
+        empty_trash: bool = False,
     ) -> Any:
-        """Move entries to trash or delete permanently.
+        """Move entries to trash, delete them permanently, or empty the trash.
 
-        Automatically invalidates the folder path cache for any deleted folder IDs.
+        Parameters
+        ----------
+        entry_ids : list of int
+            Entry identifiers. Use an empty list with ``empty_trash=True``
+            to empty trash.
+        delete_forever : bool, default=False
+            Permanently delete entries instead of moving them to trash.
+        workspace_id : int or None, default=None
+            Workspace used for local cache invalidation; not sent to this endpoint.
+        empty_trash : bool, default=False
+            Permanently delete all trashed entries when ``entry_ids`` is empty.
 
-        Args:
-            entry_ids: List of entry IDs to delete
-            delete_forever: Whether entries should be deleted permanently
-            workspace_id: Workspace ID (default: 0 for personal)
+        Returns
+        -------
+        Any
+            Raw API response.
 
-        Returns:
-            Response with 'status' key
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/delete?workspaceId={workspace_id}"
-        data = {
-            "entryIds": entry_ids,
-            "deleteForever": delete_forever,
-            "workspaceId": workspace_id,
-        }
-        result = self._request("POST", endpoint, json=data)
-
-        # Invalidate folder path cache for any deleted entries
-        # We don't know which are folders, so invalidate all of them
-        # The invalidation is a no-op for non-folder entries
-        for entry_id in entry_ids:
-            self.invalidate_folder_by_id(entry_id, workspace_id)
-
+        result = self._request(
+            "POST",
+            "/file-entries/delete",
+            json={
+                "entryIds": entry_ids,
+                "deleteForever": delete_forever,
+                "emptyTrash": empty_trash,
+            },
+        )
+        if entry_ids:
+            for entry_id in entry_ids:
+                self.invalidate_folder_by_id(entry_id, workspace_id)
+        else:
+            self.clear_folder_cache(workspace_id)
         return result
 
     def move_file_entries(
@@ -1749,32 +1923,35 @@ class DrimeClient(SharingMixin):
         destination_id: int | None = None,
         workspace_id: int = 0,
     ) -> Any:
-        """Move specified entries to a different folder.
+        """Move entries to a folder or to the workspace root.
 
-        Automatically invalidates the folder path cache for any moved folders,
-        since their paths have changed.
+        Parameters
+        ----------
+        entry_ids : list of int
+            Entry identifiers to move.
+        destination_id : int or None, default=None
+            Destination folder identifier, or None for the workspace root.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Args:
-            entry_ids: List of entry IDs to move
-            destination_id: ID of destination folder (None for root)
-            workspace_id: Workspace ID (default: 0 for personal)
+        Returns
+        -------
+        Any
+            Raw API response containing the moved entries.
 
-        Returns:
-            Response with 'status' and 'entries' keys
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/move?workspaceId={workspace_id}"
-        data: dict[str, Any] = {"entryIds": entry_ids, "workspaceId": workspace_id}
-
-        if destination_id is not None:
-            data["destinationId"] = destination_id
-
-        result = self._request("POST", endpoint, json=data)
-
-        # Invalidate folder path cache for any moved entries
-        # Moving a folder changes its path, so all cached references are stale
+        result = self._request(
+            "POST",
+            "/file-entries/move",
+            params={"workspaceId": workspace_id},
+            json={"entryIds": entry_ids, "destinationId": destination_id},
+        )
         for entry_id in entry_ids:
             self.invalidate_folder_by_id(entry_id, workspace_id)
-
         return result
 
     def duplicate_file_entries(
@@ -1783,41 +1960,194 @@ class DrimeClient(SharingMixin):
         destination_id: int | None = None,
         workspace_id: int = 0,
     ) -> Any:
-        """Duplicate specified entries.
+        """Duplicate entries, optionally into a destination folder.
 
-        Args:
-            entry_ids: List of entry IDs to duplicate
-            destination_id: ID of destination folder (None for root)
-            workspace_id: Workspace ID (default: 0 for personal)
+        Parameters
+        ----------
+        entry_ids : list of int
+            Entry identifiers to duplicate.
+        destination_id : int or None, default=None
+            Optional destination folder identifier.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Returns:
-            Response with 'status' and 'entries' keys
+        Returns
+        -------
+        Any
+            Raw API response containing the created duplicates.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/file-entries/duplicate?workspaceId={workspace_id}"
-        data: dict[str, Any] = {
-            "entryIds": entry_ids,
-            "workspaceId": workspace_id,
-        }
-
+        payload: dict[str, Any] = {"entryIds": entry_ids}
         if destination_id is not None:
-            data["destinationId"] = destination_id
-
-        return self._request("POST", endpoint, json=data)
+            payload["destinationId"] = destination_id
+        return self._request(
+            "POST",
+            "/file-entries/duplicate",
+            params={"workspaceId": workspace_id},
+            json=payload,
+        )
 
     def restore_file_entries(self, entry_ids: list[int]) -> Any:
-        """Restore file entries from trash to original folder.
+        """Restore entries from the trash to their original locations.
 
-        Args:
-            entry_ids: List of entry IDs to restore
+        Parameters
+        ----------
+        entry_ids : list of int
+            Entry identifiers to restore.
 
-        Returns:
-            Response with 'status' key
+        Returns
+        -------
+        Any
+            Raw API response.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/file-entries/restore"
-        data = {"entryIds": entry_ids}
-        return self._request("POST", endpoint, json=data)
+        return self._request(
+            "POST",
+            "/file-entries/restore",
+            json={"entryIds": entry_ids},
+        )
 
-    # =========================
+    def extract_archive(
+        self,
+        entry_id: int,
+        parent_id: int | None,
+        *,
+        password: str | None = None,
+        workspace_id: int = 0,
+    ) -> Any:
+        """Extract an archive into a folder, using ID 0 for the workspace root.
+
+        Parameters
+        ----------
+        entry_id : int
+            Archive entry identifier.
+        parent_id : int or None
+            Destination folder identifier, or None for the workspace root.
+        password : str or None, default=None
+            Archive password, if required.
+        workspace_id : int, default=0
+            Workspace identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "POST",
+            f"/file-entries/{entry_id}/extract",
+            params={"workspaceId": workspace_id},
+            json={
+                "parentId": parent_id if parent_id is not None else 0,
+                "password": password,
+            },
+        )
+
+    def get_file_tags(self, query: str | None = None) -> Any:
+        """List file tags, optionally filtered by a search query.
+
+        Parameters
+        ----------
+        query : str or None, optional
+            Search text used to filter tag names.
+
+        Returns
+        -------
+        Any
+            Raw API response containing matching tags.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        params = {"query": query} if query else None
+        return self._request("GET", "/file-entry-tags", params=params)
+
+    def get_file_backup_history(
+        self,
+        file_id: int,
+        workspace_id: int = 0,
+    ) -> Any:
+        """Get the version history for a file entry.
+
+        Parameters
+        ----------
+        file_id : int
+            File entry identifier.
+        workspace_id : int, default=0
+            Workspace identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response containing paginated backup history.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "GET",
+            "/file-backup",
+            params={"file_id": file_id, "workspaceId": workspace_id},
+        )
+
+    def convert_file(
+        self,
+        url: str,
+        filename: str,
+        output_format: str,
+        workspace_id: int = 0,
+    ) -> Any:
+        """Request server-side conversion of a file.
+
+        Parameters
+        ----------
+        url : str
+            Source file URL.
+        filename : str
+            Original filename.
+        output_format : str
+            Desired output format, such as ``pdf`` or ``png``.
+        workspace_id : int, default=0
+            Workspace identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "POST",
+            "/entry/convert",
+            params={"workspaceId": workspace_id},
+            json={
+                "url": url,
+                "filename": filename,
+                "outputformat": output_format,
+            },
+        )
+
     # Folder Operations
     # =========================
 
@@ -1825,22 +2155,37 @@ class DrimeClient(SharingMixin):
         self,
         user_id: int,
         workspace_id: int = 0,
+        vault: bool = False,
     ) -> Any:
-        """Get list of folders for a user in a workspace.
+        """Get a user's folder tree for a workspace.
 
-        Args:
-            user_id: ID of the user
-            workspace_id: ID of the workspace (default: 0 for personal)
+        Parameters
+        ----------
+        user_id : int
+            User identifier.
+        workspace_id : int, default=0
+            Workspace identifier.
+        vault : bool, default=False
+            Return only encrypted vault folders when true.
 
-        Returns:
-            Response with 'folders' key containing list of folder objects
+        Returns
+        -------
+        Any
+            Raw API response containing folders and root folder data.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = f"/users/{user_id}/folders"
-        params = {
-            "userId": user_id,
-            "workspaceId": workspace_id,
-        }
-        return self._request("GET", endpoint, params=params)
+        params: dict[str, Any] = {"workspaceId": workspace_id}
+        if vault:
+            params["vault"] = 1
+        return self._request(
+            "GET",
+            f"/users/{user_id}/folders",
+            params=params,
+        )
 
     def get_folder_count(self, folder_id: int) -> int:
         """Get the count of items in a folder.
@@ -1920,26 +2265,33 @@ class DrimeClient(SharingMixin):
         parent_id: int | None = None,
         workspace_id: int = 0,
     ) -> Any:
-        """Create a new folder.
+        """Create a folder in the requested workspace and parent folder.
 
-        Args:
-            name: Name of the new folder
-            parent_id: ID of parent folder (None for root)
-            workspace_id: ID of the workspace (default: 0 for personal)
+        Parameters
+        ----------
+        name : str
+            Folder name.
+        parent_id : int or None, default=None
+            Parent folder identifier, or None for the workspace root.
+        workspace_id : int, default=0
+            Workspace identifier.
 
-        Returns:
-            Response with 'status' and 'folder' keys
+        Returns
+        -------
+        Any
+            Raw API response containing the created folder.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/folders"
-        data: dict[str, Any] = {
-            "name": name,
-            "workspaceId": workspace_id,
-        }
-
-        if parent_id is not None:
-            data["parentId"] = parent_id
-
-        return self._request("POST", endpoint, json=data)
+        return self._request(
+            "POST",
+            "/folders",
+            params={"workspaceId": workspace_id},
+            json={"name": name, "parentId": parent_id},
+        )
 
     # =========================
     # Sharing Operations
@@ -2164,92 +2516,248 @@ class DrimeClient(SharingMixin):
     # =========================
 
     def get_workspaces(self) -> Any:
-        """Get list of workspaces the user has access to.
+        """Get workspaces available to the authenticated user.
 
-        Returns:
-            Response with 'workspaces' key containing list of workspace objects
+        Returns
+        -------
+        Any
+            Raw API response containing the workspace list.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/me/workspaces"
-        return self._request("GET", endpoint)
+        return self._request("GET", "/me/workspaces")
 
     def get_logged_user(self) -> Any:
-        """Get information about the currently logged in user.
+        """Get the authenticated user's details.
 
-        Returns:
-            Response with user information
+        Returns
+        -------
+        Any
+            Raw API response containing the user details.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/cli/loggedUser"
-        return self._request("GET", endpoint)
+        return self._request("GET", "/users/me")
 
-    def get_space_usage(self) -> Any:
-        """Get space usage information for the current user.
+    def get_space_usage(self, workspace_id: int = 0) -> Any:
+        """Get storage usage and available capacity for a workspace.
 
-        Returns:
-            Response with space usage details including used space by type
+        Parameters
+        ----------
+        workspace_id : int, default=0
+            Workspace identifier, or 0 for personal storage.
+
+        Returns
+        -------
+        Any
+            Raw API response containing used and available byte counts.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/user/space-usage"
-        return self._request("GET", endpoint)
+        return self._request(
+            "GET",
+            "/user/space-usage",
+            params={"workspaceId": workspace_id},
+        )
+
+    def create_workspace(self, name: str) -> Any:
+        """Create a workspace owned by the authenticated user.
+
+        Parameters
+        ----------
+        name : str
+            Workspace name.
+
+        Returns
+        -------
+        Any
+            Raw API response containing the created workspace.
+
+        Raises
+        ------
+        ValueError
+            If the name is empty or whitespace.
+        DrimeAPIError
+            If the API request fails.
+        """
+        if not name.strip():
+            raise ValueError("Workspace name must not be empty")
+        return self._request("POST", "/workspace", json={"name": name})
+
+    def get_workspace(self, workspace_id: int) -> Any:
+        """Get details for a workspace.
+
+        Parameters
+        ----------
+        workspace_id : int
+            Workspace identifier.
+
+        Returns
+        -------
+        Any
+            Raw API response containing the workspace.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request("GET", f"/workspace/{workspace_id}")
+
+    def update_workspace(self, workspace_id: int, name: str) -> Any:
+        """Update a workspace's name.
+
+        Parameters
+        ----------
+        workspace_id : int
+            Workspace identifier.
+        name : str
+            New workspace name.
+
+        Returns
+        -------
+        Any
+            Raw API response containing the updated workspace.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "PUT",
+            f"/workspace/{workspace_id}",
+            json={"name": name},
+        )
+
+    def delete_workspace(self, workspace_id: int) -> Any:
+        """Delete a workspace using the documented Laravel method spoof.
+
+        Parameters
+        ----------
+        workspace_id : int
+            Workspace identifier to delete.
+
+        Returns
+        -------
+        Any
+            Raw API response.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "POST",
+            f"/workspace/{workspace_id}",
+            params={"_method": "DELETE"},
+        )
+
+    def upload_workspace_avatar(self, workspace_id: int, avatar: str) -> Any:
+        """Upload base64-encoded avatar data for a workspace.
+
+        Parameters
+        ----------
+        workspace_id : int
+            Workspace identifier.
+        avatar : str
+            Base64 image data or a data URL.
+
+        Returns
+        -------
+        Any
+            Raw API response containing the updated workspace.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "POST",
+            f"/workspace/{workspace_id}/avatar",
+            json={"avatar": avatar},
+        )
+
+    def get_workspace_roles(self) -> Any:
+        """Get the paginated list of available workspace roles.
+
+        Returns
+        -------
+        Any
+            Raw API response containing pagination data.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request("GET", "/workspace_roles")
+
+    def get_workspace_file_stats(self, workspace_id: int = 0) -> Any:
+        """Get the file count and total size for a workspace.
+
+        Parameters
+        ----------
+        workspace_id : int, default=0
+            Workspace identifier, or 0 for personal storage.
+
+        Returns
+        -------
+        Any
+            Raw API response containing file count and size in bytes.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
+        """
+        return self._request(
+            "GET",
+            "/workspace_files",
+            params={"workspaceId": workspace_id},
+        )
 
     # =========================
     # Notification Operations
     # =========================
 
-    def get_notifications(
-        self,
-        per_page: int = 10,
-        page: int = 1,
-        workspace_id: int = 0,
-    ) -> Any:
-        """Get user notifications.
+    def get_notifications(self, per_page: int = 10, page: int = 1) -> Any:
+        """Get a page of user notifications.
 
-        Args:
-            per_page: Number of notifications per page (default: 10)
-            page: Page number to retrieve (default: 1)
-            workspace_id: Workspace ID (default: 0 for personal)
+        Parameters
+        ----------
+        per_page : int, default=10
+            Number of notifications per page.
+        page : int, default=1
+            One-based page number.
 
-        Returns:
-            Response with 'pagination' key containing:
-            - current_page: Current page number
-            - data: List of notification objects
-            - from: Starting index
-            - last_page: Last page number
-            - next_page: Next page number or null
-            - per_page: Items per page
-            - prev_page: Previous page number or null
-            - to: Ending index
-            - total: Total number of notifications
+        Returns
+        -------
+        Any
+            Raw API response containing pagination data.
 
-            Each notification contains:
-            - id: Notification UUID
-            - type: Notification type (e.g., "App\\Notifications\\FileEntrySharedNotif")
-            - notifiable_type: Type of notifiable entity
-            - notifiable_id: ID of the notifiable entity
-            - data: Notification content with mainAction and lines
-            - read_at: Read timestamp or null
-            - created_at: Creation timestamp
-            - updated_at: Update timestamp
-
-        Raises:
-            DrimeAPIError: If the request fails
-
-        Example:
-            >>> client = DrimeClient(api_key="your_key")
-            >>> result = client.get_notifications(
-            ...     per_page=10, page=1, workspace_id=1593
-            ... )
-            >>> notifications = result["pagination"]["data"]
-            >>> for notif in notifications:
-            ...     print(notif["data"]["lines"][0]["content"])
+        Raises
+        ------
+        DrimeAPIError
+            If the API request fails.
         """
-        endpoint = "/notifications"
-        params: dict[str, Any] = {
-            "perPage": per_page,
-            "page": page,
-            "workspaceId": workspace_id,
-        }
-        return self._request("GET", endpoint, params=params)
+        return self._request(
+            "GET",
+            "/notifications",
+            params={"per_page": per_page, "page": page},
+        )
 
-    # =========================
     # Vault Operations
     # =========================
 

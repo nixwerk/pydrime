@@ -281,7 +281,7 @@ class TestGetLoggedUser:
         result = client.get_logged_user()
 
         assert result == {"user": {"email": "test@example.com"}}
-        mock_request.assert_called_once_with("GET", "/cli/loggedUser")
+        mock_request.assert_called_once_with("GET", "/users/me")
 
     @patch("pydrime.api.DrimeClient._request")
     def test_get_logged_user_invalid_key(self, mock_request):
@@ -312,7 +312,9 @@ class TestGetSpaceUsage:
         assert result["used"] == 454662236403
         assert result["available"] == 13194139533312
         assert result["status"] == "success"
-        mock_request.assert_called_once_with("GET", "/user/space-usage")
+        mock_request.assert_called_once_with(
+            "GET", "/user/space-usage", params={"workspaceId": 0}
+        )
 
     @patch("pydrime.api.DrimeClient._request")
     def test_get_space_usage_zero_usage(self, mock_request):
@@ -387,8 +389,9 @@ class TestListFiles:
         call_args = mock_request.call_args
         assert "params" in call_args.kwargs
         # Check that parentIds is in the params (as comma-separated string)
+        # parentIds is an array parameter documented by Drime.
         assert "parentIds" in call_args.kwargs["params"]
-        assert call_args.kwargs["params"]["parentIds"] == "123"
+        assert call_args.kwargs["params"]["parentIds"] == [123]
 
 
 class TestCreateDirectory:
@@ -406,7 +409,7 @@ class TestCreateDirectory:
         call_args = mock_request.call_args
         assert call_args.kwargs["json"]["name"] == "test_folder"
         # parentId should not be in json when creating in root
-        assert "parentId" not in call_args.kwargs["json"]
+        assert call_args.kwargs["json"]["parentId"] is None
 
     @patch("pydrime.api.DrimeClient._request")
     def test_create_directory_with_parent(self, mock_request):
@@ -969,7 +972,7 @@ class TestNotifications:
             == "e0d8de26-4016-489a-94f3-361bd7127b9b"
         )
         mock_request.assert_called_once_with(
-            "GET", "/notifications", params={"perPage": 10, "page": 1, "workspaceId": 0}
+            "GET", "/notifications", params={"per_page": 10, "page": 1}
         )
 
     @patch("pydrime.api.DrimeClient._request")
@@ -997,7 +1000,7 @@ class TestNotifications:
         assert result["pagination"]["current_page"] == 2
         assert result["pagination"]["per_page"] == 20
         mock_request.assert_called_once_with(
-            "GET", "/notifications", params={"perPage": 20, "page": 2, "workspaceId": 0}
+            "GET", "/notifications", params={"per_page": 20, "page": 2}
         )
 
     @patch("pydrime.api.DrimeClient._request")
@@ -1317,12 +1320,17 @@ class TestGetFileContent:
 
         with patch("pydrime.api.httpx.Client") as mock_client_class:
             mock_client = Mock()
-            mock_client.stream = mock_stream
+            mock_client.stream = Mock(side_effect=mock_stream)
             mock_client.is_closed = False
             mock_client_class.return_value = mock_client
 
             client = DrimeClient(api_key="test_key")
             content = client.get_file_content("testhash")
+            mock_client.stream.assert_called_once_with(
+                "GET",
+                "https://app.drime.cloud/api/v1/file-entries/download/testhash",
+                timeout=60,
+            )
 
             assert content == b"Hello World!"
 
@@ -1594,63 +1602,47 @@ class TestUploadValidation:
         with pytest.raises(DrimeAPIError, match="Invalid uploads/validate"):
             client.validate_uploads([])
 
+
+class TestGetAvailableName:
+    """Tests for the available-name endpoint contract."""
+
     @patch("pydrime.api.DrimeClient._request")
     def test_get_available_name_success(self, mock_request):
-        """Test getting available name for duplicate."""
-        mock_request.return_value = {"available": "document (1).pdf"}
-
+        mock_request.return_value = {"name": "document (1).pdf"}
         client = DrimeClient(api_key="test_key")
-        new_name = client.get_available_name("document.pdf", workspace_id=0)
 
-        assert new_name == "document (1).pdf"
+        result = client.get_available_name("document.pdf")
+
+        assert result == "document (1).pdf"
         mock_request.assert_called_once_with(
             "POST",
             "/entry/getAvailableName",
-            json={"name": "document.pdf", "workspaceId": 0},
+            json={"name": "document.pdf", "parentId": None, "workspaceId": 0},
         )
 
     @patch("pydrime.api.DrimeClient._request")
-    def test_get_available_name_with_workspace(self, mock_request):
-        """Test getting available name in specific workspace."""
-        mock_request.return_value = {"available": "test (2).txt"}
-
+    def test_get_available_name_uses_parent_and_workspace(self, mock_request):
+        mock_request.return_value = {"name": "test (2).txt"}
         client = DrimeClient(api_key="test_key")
-        new_name = client.get_available_name("test.txt", workspace_id=10)
 
-        assert new_name == "test (2).txt"
+        result = client.get_available_name("test.txt", parent_id=42, workspace_id=10)
+
+        assert result == "test (2).txt"
         mock_request.assert_called_once_with(
             "POST",
             "/entry/getAvailableName",
-            json={"name": "test.txt", "workspaceId": 10},
+            json={"name": "test.txt", "parentId": 42, "workspaceId": 10},
         )
 
     @patch("pydrime.api.DrimeClient._request")
-    def test_get_available_name_no_available_returned(self, mock_request):
-        """Test error when no available name is returned."""
-        from pydrime.exceptions import DrimeAPIError
-
-        mock_request.return_value = {}
-
+    def test_get_available_name_requires_name_response(self, mock_request):
+        mock_request.return_value = {"available": "test (1).txt"}
         client = DrimeClient(api_key="test_key")
+
         with pytest.raises(
             DrimeAPIError, match="Could not get available name for 'test.txt'"
         ):
-            client.get_available_name("test.txt", workspace_id=0)
-
-    @patch("pydrime.api.DrimeClient._request")
-    def test_get_available_name_folder(self, mock_request):
-        """Test getting available name for a folder."""
-        mock_request.return_value = {"available": "Documents (1)"}
-
-        client = DrimeClient(api_key="test_key")
-        new_name = client.get_available_name("Documents", workspace_id=0)
-
-        assert new_name == "Documents (1)"
-        mock_request.assert_called_once_with(
-            "POST",
-            "/entry/getAvailableName",
-            json={"name": "Documents", "workspaceId": 0},
-        )
+            client.get_available_name("test.txt")
 
 
 class TestMimeTypeDetection:
@@ -2071,7 +2063,7 @@ class TestUploadVerification:
         result = client.get_file_entry(123, workspace_id=0)
 
         mock_request.assert_called_once_with(
-            "GET", "/file-entries/123", params={"workspaceId": 0}
+            "GET", "/file-entries/123/model", params={"workspaceId": 0}
         )
         assert result["fileEntry"]["id"] == 123
 

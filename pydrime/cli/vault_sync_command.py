@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 import click
@@ -19,6 +18,7 @@ from ..utils import (
 )
 from ..vault_crypto import VaultPasswordError, unlock_vault
 from .helpers import get_vault_password_from_env
+from .sync_compat import parse_sync_pair_literal, sync_result_to_dict
 
 
 @click.command("sync")
@@ -113,12 +113,12 @@ def vault_sync(
     PATH: Local directory to sync OR literal sync pair in format:
           /local/path:syncMode:/remote/path
 
-    Sync Modes:
-      - twoWay (tw): Mirror every action in both directions
-      - localToCloud (std): Mirror local actions to vault only
-      - localBackup (sb): Upload to vault, never delete
-      - cloudToLocal (dts): Mirror vault actions to local only
-      - cloudBackup (db): Download from vault, never delete
+    Canonical Sync Modes:
+      - twoWay (tw): Mirror changes in both directions
+      - sourceToDestination (std, localToCloud): Apply local changes to the vault only
+      - sourceBackup (sb, localBackup): Upload to vault without remote deletion
+      - destinationToSource (dts, cloudToLocal): Apply vault changes locally only
+      - destinationBackup (db, cloudBackup): Download from vault without local deletion
 
     Ignore Files (.pydrignore):
       Place a .pydrignore file in any directory to exclude files from sync.
@@ -145,10 +145,10 @@ def vault_sync(
 
         # Literal sync pairs with explicit modes
         pydrime vault sync /home/user/docs:twoWay:/Documents
-        pydrime vault sync /home/user/pics:localToCloud:/Pictures
-        pydrime vault sync ./local:localBackup:/Backup
-        pydrime vault sync ./data:cloudToLocal:/CloudData
-        pydrime vault sync ./archive:cloudBackup:/Archive
+        pydrime vault sync /home/user/pics:sourceToDestination:/Pictures
+        pydrime vault sync ./local:sourceBackup:/Backup
+        pydrime vault sync ./data:destinationToSource:/CloudData
+        pydrime vault sync ./archive:destinationBackup:/Archive
 
         # With abbreviations
         pydrime vault sync /home/user/pics:tw:/Pictures
@@ -294,21 +294,11 @@ def vault_sync(
                     return
 
         # Parse path - check if it's a literal sync pair or simple path
-        windows_drive_match = re.match(r"^([A-Za-z]:)", path)
-        if windows_drive_match:
-            drive = windows_drive_match.group(1)
-            rest_of_path = path[len(drive) :]
-            parts = rest_of_path.split(":")
-            if parts:
-                parts[0] = drive + parts[0]
-        else:
-            parts = path.split(":")
-
-        is_literal_pair = len(parts) >= 2 and len(parts) <= 3
+        parsed_pair = parse_sync_pair_literal(path)
 
         # Create sync pair
         pair: SyncPair
-        if is_literal_pair:
+        if parsed_pair is not None:
             if remote_path is not None:
                 out.error(
                     "Cannot use --remote-path with literal sync pair format. "
@@ -316,20 +306,14 @@ def vault_sync(
                 )
                 ctx.exit(1)
 
-            try:
-                pair = SyncPair.parse_literal(path)
-                # Use vault_id as storage_id (will be ignored by adapter)
-                pair.storage_id = vault_id
-                source_path = pair.source
+            pair = parsed_pair
+            pair.storage_id = vault_id
+            source_path = pair.source
 
-                if not out.quiet:
-                    out.info(f"Parsed sync pair: {pair.sync_mode.value}")
-                    out.info(f"  Local:  {pair.source}")
-                    out.info(f"  Remote: {pair.destination}")
-            except ValueError as e:
-                out.error(f"Invalid sync pair format: {e}")
-                ctx.exit(1)
-                return
+            if not out.quiet:
+                out.info(f"Parsed sync pair: {pair.sync_mode.value}")
+                out.info(f"  Local:  {pair.source}")
+                out.info(f"  Remote: {pair.destination}")
         else:
             # Simple directory path
             source_path = PathLib(path)
@@ -495,6 +479,7 @@ def vault_sync(
                 start_delay=start_delay,
                 initial_sync_preference=InitialSyncPreference.MERGE,
             )
+        stats = sync_result_to_dict(stats)
 
         # Display summary
         if use_progress_display and not out.quiet:

@@ -200,7 +200,7 @@ def download(
                     )
 
                 # Wrap client in adapter for syncengine compatibility
-                adapted_client = _DrimeClientAdapter(client)
+                adapted_client = _DrimeClientAdapter(client, workspace_id=workspace)
                 engine = SyncEngine(
                     adapted_client, create_entries_manager_factory(), output=engine_out
                 )

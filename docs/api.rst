@@ -193,6 +193,36 @@ Create Folder
    # Convenience method
    result = client.create_directory("My Directory")
 
+File Metadata, Hashes, and Integrity
+------------------------------------
+
+``set_file_metadata`` writes modification time (Unix epoch milliseconds), EXIF
+data, and Live Photo content identifiers. The Live Photo identifier is write
+metadata and is not assumed to be present in file-entry responses.
+
+``FileEntry`` also models optional ``file_hash``, ``thumbnail_url``,
+``client_last_modified``, and ``captured_at`` response fields. These fields may be
+absent when Drime does not return them.
+
+``check_file_hash`` checks whether a 64-character hexadecimal SHA-256 digest
+exists in a workspace. ``verify_file_integrity`` compares a file entry against a
+SHA-256 digest and returns the server's verification response. These content-hash
+operations are separate from Drime's opaque file identifier:
+
+* ``FileEntry.hash`` is Drime's opaque provider identifier used for download and
+  share-style addressing. It is not a content digest.
+* ``FileEntry.file_hash`` is a separate content hash when Drime supplies it.
+* The sync adapter maps the opaque ``hash`` to syncengine's ``download_id`` and
+  keeps ``file_hash`` separate. Content-hash capability remains conservative
+  until the Drime listing pipeline is verified end to end.
+
+Additional file and folder methods include ``move_file_entries``,
+``duplicate_file_entries``, ``restore_file_entries``, ``extract_archive``,
+``delete_file_entries`` (including ``empty_trash=True``), ``get_file_tags``,
+``get_file_backup_history``, ``convert_file``, ``get_user_folders``,
+``get_folder_count``, ``get_folder_path``, and ``get_available_name``. Available-name
+lookup can be scoped to a parent folder and workspace.
+
 Download Operations
 -------------------
 
@@ -310,6 +340,23 @@ Workspace Operations
    user_info = client.get_logged_user()
    print(f"Logged in as: {user_info['user']['email']}")
 
+The client also supports user and workspace management. ``get_space_usage`` and
+``get_workspace_file_stats`` accept a workspace ID, while ``get_notifications`` is
+paginated with ``per_page`` and ``page``. Workspace creation, detail lookup, name
+updates, deletion, avatar upload, and role lookup are exposed as
+``create_workspace``, ``get_workspace``, ``update_workspace``, ``delete_workspace``,
+``upload_workspace_avatar``, and ``get_workspace_roles``.
+
+.. code-block:: python
+
+   user = client.get_logged_user()
+   storage = client.get_space_usage(workspace_id=5)
+   workspace = client.get_workspace(5)
+   stats = client.get_workspace_file_stats(workspace_id=5)
+   notifications = client.get_notifications(per_page=20, page=2)
+
+``upload_workspace_avatar`` accepts base64 image data or a data URL.
+
 Authentication
 --------------
 
@@ -416,7 +463,9 @@ Get an available name when there's a conflict:
 .. code-block:: python
 
    # Get available name for duplicate
-   new_name = client.get_available_name("document.pdf", workspace_id=0)
+   new_name = client.get_available_name(
+       "document.pdf", parent_id=12345, workspace_id=0
+   )
    print(new_name)  # "document (1).pdf"
 
 Folder Operations
@@ -478,7 +527,7 @@ Notifications
 .. code-block:: python
 
    # Get user notifications
-   result = client.get_notifications(per_page=10, page=1, workspace_id=0)
+   result = client.get_notifications(per_page=10, page=1)
    notifications = result["pagination"]["data"]
 
    for notif in notifications:
@@ -521,6 +570,7 @@ Space Usage
 .. code-block:: python
 
    # Get storage usage information
+   team_usage = client.get_space_usage(workspace_id=5)
    usage = client.get_space_usage()
    print(f"Used: {usage}")
 

@@ -1,6 +1,7 @@
 """Unit tests for the Drime CLI commands."""
 
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -8,6 +9,10 @@ from click.testing import CliRunner
 
 from pydrime.cli import main
 from pydrime.exceptions import DrimeAPIError, DrimeNotFoundError
+
+
+def _resolve_integer_entry(*, identifier: str, **_kwargs: Any) -> int:
+    return int(identifier)
 
 
 @pytest.fixture
@@ -468,6 +473,10 @@ class TestUploadCommand:
         mock_client = Mock()
         mock_client.validate_uploads.return_value = {"duplicates": []}
         mock_client.upload_file.return_value = {"fileEntry": {"id": 1}}
+        mock_client.create_folder.return_value = {
+            "status": "success",
+            "folder": {"id": 2},
+        }
         mock_client.get_workspaces.return_value = {"workspaces": []}
         mock_client_class.return_value = mock_client
 
@@ -837,6 +846,7 @@ class TestMkdirCommand:
     def test_mkdir_with_parent(self, mock_config, mock_client_class, runner):
         """Test directory creation with parent ID."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.create_directory.return_value = {"folder": {"id": 2}}
@@ -846,7 +856,7 @@ class TestMkdirCommand:
 
         assert result.exit_code == 0
         mock_client.create_directory.assert_called_once_with(
-            name="subfolder", parent_id=1
+            name="subfolder", parent_id=1, workspace_id=0
         )
 
 
@@ -862,13 +872,11 @@ class TestRmCommand:
         mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
-        mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: (int(identifier))
-        )
+        mock_client.resolve_entry_identifier.side_effect = _resolve_integer_entry
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["rm", "1", "2"], input="y\n")
+        result = runner.invoke(main, ["rm", "1", "2", "--yes"], input="y\n")
 
         assert result.exit_code == 0
         assert "Moved" in result.output and "trash" in result.output
@@ -885,13 +893,11 @@ class TestRmCommand:
         mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
-        mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: (int(identifier))
-        )
+        mock_client.resolve_entry_identifier.side_effect = _resolve_integer_entry
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["rm", "1", "--no-trash"], input="y\n")
+        result = runner.invoke(main, ["rm", "1", "--no-trash", "--yes"], input="y\n")
 
         assert result.exit_code == 0
         assert "Permanently deleted" in result.output
@@ -908,14 +914,12 @@ class TestRmCommand:
         mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
-        mock_client.resolve_entry_identifier.side_effect = (
-            lambda identifier, **kwargs: (int(identifier))
-        )
+        mock_client.resolve_entry_identifier.side_effect = _resolve_integer_entry
         mock_client_class.return_value = mock_client
 
         result = runner.invoke(main, ["rm", "1"], input="n\n")
 
-        assert "Deletion cancelled" in result.output
+        assert "--yes is required" in result.output
 
     @patch("pydrime.cli.file_management_commands.DrimeClient")
     @patch("pydrime.cli.file_management_commands.config")
@@ -931,7 +935,7 @@ class TestRmCommand:
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["rm", "test.txt"], input="y\n")
+        result = runner.invoke(main, ["rm", "test.txt", "--yes"], input="y\n")
 
         assert result.exit_code == 0
         assert "Resolved 'test.txt' to entry ID: 123" in result.output
@@ -953,7 +957,7 @@ class TestRmCommand:
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["rm", "folder/test.txt"], input="y\n")
+        result = runner.invoke(main, ["rm", "folder/test.txt", "--yes"], input="y\n")
 
         assert result.exit_code == 0
         assert "Resolved 'folder/test.txt' to entry ID: 456" in result.output
@@ -979,7 +983,7 @@ class TestRmCommand:
         mock_client.delete_file_entries.return_value = {"status": "success"}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["rm", "/folder/test.txt"], input="y\n")
+        result = runner.invoke(main, ["rm", "/folder/test.txt", "--yes"], input="y\n")
 
         assert result.exit_code == 0
         assert "Resolved '/folder/test.txt' to entry ID: 789" in result.output
@@ -1044,6 +1048,7 @@ class TestFoldersCommand:
     def test_folders_list(self, mock_config, mock_client_class, runner):
         """Test listing folders."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.return_value = {
@@ -1086,6 +1091,7 @@ class TestFoldersCommand:
     def test_folders_with_workspace(self, mock_config, mock_client_class, runner):
         """Test listing folders in a specific workspace."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.return_value = {
@@ -1114,6 +1120,7 @@ class TestFoldersCommand:
     def test_folders_empty(self, mock_config, mock_client_class, runner):
         """Test listing folders when none exist."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.return_value = {
@@ -1132,6 +1139,7 @@ class TestFoldersCommand:
     def test_folders_json_output(self, mock_config, mock_client_class, runner):
         """Test folders command with JSON output."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.return_value = {
@@ -1153,6 +1161,7 @@ class TestFoldersCommand:
     def test_folders_user_not_found(self, mock_config, mock_client_class, runner):
         """Test folders command when user info is not available."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.return_value = {"user": None}
@@ -1168,6 +1177,7 @@ class TestFoldersCommand:
     def test_folders_api_error(self, mock_config, mock_client_class, runner):
         """Test folders command handles API errors."""
         mock_config.is_configured.return_value = True
+        mock_config.get_default_workspace.return_value = None
 
         mock_client = Mock()
         mock_client.get_logged_user.side_effect = DrimeAPIError("Network error")
@@ -4269,7 +4279,7 @@ class TestRenameCommand:
         assert result.exit_code == 0
         assert "renamed to: newfile.txt" in result.output
         mock_client.update_file_entry.assert_called_once_with(
-            123, name="newfile.txt", description=None
+            123, name="newfile.txt", description=None, workspace_id=0
         )
 
     @patch("pydrime.cli.file_management_commands.DrimeClient")
@@ -4294,7 +4304,7 @@ class TestRenameCommand:
             "test.txt", None, 0
         )
         mock_client.update_file_entry.assert_called_once_with(
-            123, name="newfile.txt", description=None
+            123, name="newfile.txt", description=None, workspace_id=0
         )
 
     @patch("pydrime.cli.file_management_commands.DrimeClient")
@@ -4320,7 +4330,7 @@ class TestRenameCommand:
         assert result.exit_code == 0
         assert "renamed to: newfile.txt" in result.output
         mock_client.update_file_entry.assert_called_once_with(
-            123, name="newfile.txt", description="New description"
+            123, name="newfile.txt", description="New description", workspace_id=0
         )
 
     @patch("pydrime.cli.file_management_commands.DrimeClient")

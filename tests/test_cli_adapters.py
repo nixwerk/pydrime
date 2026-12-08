@@ -92,7 +92,7 @@ class TestDrimeClientAdapter:
             workspace_id=5,  # Should convert to workspace_id
         )
 
-        assert result == {"folder": {"id": 789}}
+        assert result == {"status": "success", "id": 789}
 
     def test_create_folder_without_parent(self):
         """Test create_folder works with no parent_id."""
@@ -109,7 +109,7 @@ class TestDrimeClientAdapter:
             name="root_folder", parent_id=None, workspace_id=0
         )
 
-        assert result == {"folder": {"id": 999}}
+        assert result == {"status": "success", "id": 999}
 
     def test_attribute_forwarding(self):
         """Test that unknown attributes are forwarded to wrapped client."""
@@ -152,7 +152,7 @@ class TestDrimeClientAdapter:
         )
 
         # Verify both calls worked
-        assert folder_result["folder"]["id"] == 222
+        assert folder_result["id"] == 222
         assert upload_result["fileEntry"]["id"] == 111
 
         # Verify client was called with correct parameter names

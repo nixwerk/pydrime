@@ -12,9 +12,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from syncengine.protocols import StorageCapabilities, StorageError
+
 from ..models import FileEntry
 from ..utils import DEFAULT_ADAPTER_MULTIPART_THRESHOLD, DEFAULT_CHUNK_SIZE
 from ..vault_crypto import VaultKey, decrypt_file_content, encrypt_filename
+from .adapters import _storage_api_call, _SyncFileEntry
 
 if TYPE_CHECKING:
     from ..api import DrimeClient
@@ -50,7 +53,16 @@ class _VaultFileEntriesManagerAdapter:
         # Try to get IV cache from client adapter (if it's a _VaultClientAdapter)
         self._iv_cache = getattr(client, "_file_iv_cache", None)
 
-    def find_folder_by_name(self, name: str, parent_id: int = 0) -> FileEntry | None:
+    def find_folder_by_name(
+        self, name: str, parent_id: int = 0
+    ) -> _SyncFileEntry | None:
+        """Find and adapt a vault folder, translating Drime API failures."""
+        entry = _storage_api_call(
+            lambda: self._find_folder_by_name(name, parent_id=parent_id)
+        )
+        return _SyncFileEntry(entry) if entry is not None else None
+
+    def _find_folder_by_name(self, name: str, parent_id: int = 0) -> FileEntry | None:
         """Find folder by name in vault.
 
         Args:
@@ -145,6 +157,15 @@ class _VaultFileEntriesManagerAdapter:
         return None
 
     def get_all_recursive(
+        self, folder_id: int | None, path_prefix: str
+    ) -> list[tuple[_SyncFileEntry, str]]:
+        """Return recursively listed vault entries with syncengine metadata."""
+        entries = _storage_api_call(
+            lambda: self._get_all_recursive(folder_id, path_prefix)
+        )
+        return [(_SyncFileEntry(entry), path) for entry, path in entries]
+
+    def _get_all_recursive(
         self, folder_id: int | None, path_prefix: str
     ) -> list[tuple[FileEntry, str]]:
         """Get all vault entries recursively.
@@ -369,6 +390,13 @@ class _VaultClientAdapter:
     for vault operations, making it compatible with syncengine's StorageClientProtocol.
     """
 
+    capabilities = StorageCapabilities(
+        content_hash=False,
+        modification_time=False,
+        stable_entry_id=True,
+        move=False,
+    )
+
     def __init__(
         self,
         client: DrimeClient,
@@ -392,7 +420,7 @@ class _VaultClientAdapter:
         self._file_iv_cache: dict[str, str | None] = {}
 
     def __getattr__(self, name: str) -> Any:
-        """Forward all other attributes to the wrapped client."""
+        """Forward non-protocol convenience APIs to the wrapped client."""
         return getattr(self._client, name)
 
     def upload_file(
@@ -441,14 +469,16 @@ class _VaultClientAdapter:
         # parent_id through the FileEntry metadata.
 
         # Upload encrypted file to vault
-        result = self._client.upload_vault_file(
-            file_path=file_path,
-            encrypted_content=ciphertext,
-            encrypted_name=encrypted_name,
-            name_iv=name_iv,
-            content_iv=content_iv,
-            vault_id=self._vault_id,
-            parent_id=parent_id,
+        result = _storage_api_call(
+            lambda: self._client.upload_vault_file(
+                file_path=file_path,
+                encrypted_content=ciphertext,
+                encrypted_name=encrypted_name,
+                name_iv=name_iv,
+                content_iv=content_iv,
+                vault_id=self._vault_id,
+                parent_id=parent_id,
+            )
         )
 
         # Cache the content IV for this file (needed for future downloads)
@@ -472,7 +502,7 @@ class _VaultClientAdapter:
 
     def download_file(
         self,
-        file_id: str,
+        download_id: str,
         output_path: Path,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> Path:
@@ -481,7 +511,7 @@ class _VaultClientAdapter:
         Adapted signature for syncengine protocol.
 
         Args:
-            file_id: File hash identifier (base64-encoded from FileEntry.hash)
+            download_id: File hash identifier (base64-encoded from FileEntry.hash)
             output_path: Local output path
             progress_callback: Progress callback function
 
@@ -492,11 +522,11 @@ class _VaultClientAdapter:
 
         logger = logging.getLogger(__name__)
 
-        logger.debug(f"download_file called: hash={file_id}, output={output_path}")
+        logger.debug(f"download_file called: hash={download_id}, output={output_path}")
 
         # Get IV from cache (needed for decryption)
-        file_iv = self._file_iv_cache.get(file_id)
-        logger.debug(f"IV from cache for {file_id}: {file_iv is not None}")
+        file_iv = self._file_iv_cache.get(download_id)
+        logger.debug(f"IV from cache for {download_id}: {file_iv is not None}")
 
         # Create parent directory if it doesn't exist
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -509,9 +539,11 @@ class _VaultClientAdapter:
             logger.debug(f"Downloading encrypted file to {temp_path}")
 
             # Download encrypted file
-            self._client.download_vault_file(
-                hash_value=file_id,
-                output_path=temp_path,
+            _storage_api_call(
+                lambda: self._client.download_vault_file(
+                    hash_value=download_id,
+                    output_path=temp_path,
+                )
             )
 
             logger.debug("Download complete, decrypting...")
@@ -544,7 +576,12 @@ class _VaultClientAdapter:
             return output_path
 
         except Exception as e:
-            logger.error(f"download_file failed for hash {file_id}: {e}", exc_info=True)
+            logger.error(
+                "download_file failed for hash %s: %s",
+                download_id,
+                e,
+                exc_info=True,
+            )
             raise
         finally:
             # Clean up temporary file
@@ -556,116 +593,74 @@ class _VaultClientAdapter:
         name: str,
         parent_id: int | None = None,
         storage_id: int = 0,
-    ) -> FileEntry:
-        """Create folder in vault.
-
-        Note: For vault folders, the server handles encryption automatically
-        when vaultId is provided. We send the plain folder name.
-
-        Args:
-            name: Folder name (unencrypted - server will encrypt it)
-            parent_id: Parent folder ID (None for root)
-            storage_id: Ignored (uses vault_id)
-
-        Returns:
-            Created folder as FileEntry
-        """
-        # Use vault parent_id if not specified
+    ) -> dict[str, Any]:
+        """Create a vault folder and normalize its result for syncengine."""
         if parent_id is None or parent_id == 0:
             parent_id = self._parent_id
 
-        # Create folder in vault (server will encrypt the name)
-        result = self._client.create_vault_folder(
-            name=name,  # Send unencrypted name - server handles encryption
-            vault_id=self._vault_id,
-            parent_id=parent_id,
+        result = _storage_api_call(
+            lambda: self._client.create_vault_folder(
+                name=name,
+                vault_id=self._vault_id,
+                parent_id=parent_id,
+            )
         )
-
-        # Extract folder info
-        folder_info = result.get("folder", {})
-
-        # Return as FileEntry with decrypted name
-        return FileEntry(
-            id=folder_info.get("id"),
-            name=name,  # Store decrypted name
-            file_name=name,
-            mime="application/x-directory",
-            type="folder",
-            extension=None,
-            parent_id=folder_info.get("parent_id"),
-            hash=folder_info.get("hash", ""),
-            url="",
-            file_size=0,
-            created_at=folder_info.get("created_at", ""),
-            updated_at=folder_info.get("updated_at"),
-        )
+        folder = result.get("folder", result)
+        return {"status": result.get("status", "success"), "id": folder["id"]}
 
     def delete_file(self, file_id: int) -> None:
-        """Delete file from vault.
-
-        Args:
-            file_id: File entry ID to delete
-        """
-        self._client.delete_vault_file_entries(
-            entry_ids=[file_id],
-            delete_forever=True,
+        """Permanently delete a single vault entry."""
+        _storage_api_call(
+            lambda: self._client.delete_vault_file_entries(
+                entry_ids=[file_id], delete_forever=True
+            )
         )
 
     def delete_file_entries(
-        self,
-        entry_ids: list[int],
-        delete_forever: bool = True,
-        workspace_id: int = 0,
+        self, entry_ids: list[int], delete_forever: bool = False
     ) -> dict[str, Any]:
-        """Delete file entries from vault (batch operation).
-
-        This method is called by syncengine for batch deletions.
-
-        Args:
-            entry_ids: List of file entry IDs to delete
-            delete_forever: Whether to permanently delete (vault always uses True)
-            workspace_id: Ignored for vault operations
-
-        Returns:
-            Delete result dictionary
-        """
-        return self._client.delete_vault_file_entries(
-            entry_ids=entry_ids,
-            delete_forever=True,  # Always permanent for vault
+        """Delete entries from the vault using the requested retention mode."""
+        return _storage_api_call(
+            lambda: self._client.delete_vault_file_entries(
+                entry_ids=entry_ids,
+                delete_forever=delete_forever,
+            )
         )
 
-    def rename_file(self, file_id: int, new_name: str) -> None:
-        """Rename file in vault.
-
-        Args:
-            file_id: File entry ID
-            new_name: New name for the file (unencrypted)
-        """
-        import logging
-
-        logger = logging.getLogger(__name__)
-
-        # Encrypt the new name
-        from pydrime.vault_crypto import encrypt_filename
-
+    def rename_file(self, file_id: int, new_name: str) -> Any:
+        """Encrypt and update a vault entry's name."""
         encrypted_name, name_iv = encrypt_filename(self._vault_key, new_name)
-
-        logger.debug(
-            f"Renaming vault file {file_id}: new_name='{new_name}', "
-            f"encrypted='{encrypted_name[:20]}...', name_iv='{name_iv[:20]}...'"
-        )
-
-        # Call vault update API endpoint
-        # The vault uses a special update endpoint with encrypted names
         endpoint = f"/file-entries/{file_id}"
         params = {"workspaceId": None, "_method": "PUT", "vaultId": self._vault_id}
-        data = {
-            "name": encrypted_name,
-            "nameIv": name_iv,
-        }
+        data = {"name": encrypted_name, "nameIv": name_iv}
+        return _storage_api_call(
+            lambda: self._client._request("POST", endpoint, params=params, json=data)
+        )
 
-        result = self._client._request("POST", endpoint, params=params, json=data)
-        logger.debug(f"Rename result: {result.get('status')}")
+    def update_file_entry(self, entry_id: int, name: str) -> Any:
+        """Rename an entry in the encrypted vault."""
+        return self.rename_file(entry_id, name)
+
+    def resolve_path_to_id(self, path: str, storage_id: int = 0) -> int | None:
+        """Resolve a vault folder path relative to the configured parent."""
+        manager = _VaultFileEntriesManagerAdapter(
+            self._client, self._vault_id, self._vault_key, self._parent_id
+        )
+        parent_id = 0
+        parts = [part for part in path.strip("/").split("/") if part]
+        if not parts:
+            return self._parent_id
+
+        for part in parts:
+            folder = manager.find_folder_by_name(part, parent_id=parent_id)
+            if folder is None:
+                return None
+            parent_id = folder.id
+        return parent_id
+
+    def move_file_entries(self, entry_ids: list[int], destination_id: int) -> Any:
+        """Reject unsupported moves instead of forwarding to workspace storage."""
+        raise StorageError("Moving entries is not supported for encrypted vaults")
 
 
 def create_vault_entries_manager_factory(

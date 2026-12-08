@@ -43,6 +43,11 @@ important data.
 
 ## Installation
 
+### Requirements
+
+PyDrime requires Python 3.10 or newer and syncengine `>=0.4.0,<0.5`. The package manager
+installs syncengine as a PyDrime dependency.
+
 ### From source
 
 ```bash
@@ -50,14 +55,11 @@ important data.
 git clone https://github.com/holgern/pydrime.git
 cd pydrime
 
-# Install in development mode
-pip install -e .
+# Install in editable development mode
+uv pip install -e .
 
-# Or install with dev dependencies
-pip install -e ".[dev]"
-
-# Or install with dev dependencies
-pip install -e ".[dev]"
+# Or install with development dependencies
+uv pip install -e ".[dev]"
 
 ```
 
@@ -349,7 +351,7 @@ pydrime rm 12345 test.txt folder_name
 Delete permanently (cannot be undone):
 
 ```bash
-pydrime rm 12345 --permanent
+pydrime rm 12345 --no-trash
 ```
 
 ### Share Files
@@ -390,6 +392,61 @@ pydrime share 12345 --allow-edit --allow-download
 pydrime workspaces
 ```
 
+### User and Workspace Operations
+
+Use these commands to inspect the authenticated user and manage workspaces:
+
+```bash
+pydrime whoami
+pydrime workspaces
+pydrime workspace-get 123
+pydrime workspace-create "Research"
+pydrime workspace-update 123 --name "Research Team"
+pydrime workspace-avatar 123 avatar.png
+pydrime workspace-roles
+pydrime workspace-files --workspace 123
+pydrime notifications --per-page 20 --page 1
+```
+
+`pydrime workspace-delete 123` prompts before deleting. For non-interactive use, pass
+`--yes`. Workspace-aware commands use the configured default workspace when supported,
+or accept an explicit workspace option.
+
+### File and Folder Operations
+
+```bash
+pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
+pydrime metadata 123 --last-modified 1760000000000
+pydrime metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
+pydrime mv report.pdf 456
+pydrime cp report.pdf 789
+pydrime restore 123 124
+pydrime hash-check ./report.pdf
+pydrime verify-integrity 123 --file ./report.pdf
+pydrime verify-integrity 123 --sha256 SHA256_HEX
+pydrime extract 321 --parent 0 --password
+pydrime folder-count 456
+pydrime folder-path FOLDER_HASH
+pydrime available-name "report.pdf" --parent 456 --workspace 123
+pydrime tags report
+pydrime backups 123
+pydrime convert --url SOURCE_URL --filename report.docx --format pdf
+```
+
+For `mv`, the final argument is the destination folder. `cp` accepts an optional final
+destination folder. `hash-check` computes a SHA-256 digest from a local file, and
+`verify-integrity` accepts either a local file or a digest. The `extract --password`
+option prompts with hidden input. Do not put archive passwords in command-line
+arguments. Destructive `rm` and workspace deletion prompt for confirmation; use `--yes`
+for non-interactive operation. Use `pydrime rm --empty-trash --yes` to permanently empty
+the trash.
+
+Drime's `hash` is an opaque provider identifier used for downloads, not a content
+digest. `file_hash` is a separate content hash when supplied by Drime. The sync adapter
+maps the opaque value to syncengine's `download_id` and keeps content hash metadata
+separate. The adapter does not advertise verified content-hash capability until the
+listing behavior is verified end to end.
+
 ### Sync Files
 
 Synchronize local directory with Drime Cloud:
@@ -406,16 +463,26 @@ pydrime sync ./data --dry-run
 
 # Using sync modes explicitly (format: local:mode:remote)
 pydrime sync /home/user/docs:twoWay:/Documents
-pydrime sync ./backup:localBackup:/Backup
+pydrime sync ./backup:sourceBackup:/Backup
 ```
 
-**Sync Modes:**
+**Canonical Sync Modes:**
 
-- `twoWay` (`tw`) - Mirror changes in both directions
-- `localToCloud` (`ltc`) - Upload local changes only
-- `localBackup` (`lb`) - Upload to cloud, never delete
-- `cloudToLocal` (`ctl`) - Download cloud changes only
-- `cloudBackup` (`cb`) - Download from cloud, never delete
+- `twoWay` - Mirror changes in both directions
+- `sourceToDestination` - Apply local changes to Drime only
+- `sourceBackup` - Upload local changes without deleting remote entries
+- `destinationToSource` - Apply Drime changes locally only
+- `destinationBackup` - Download remote changes without deleting local entries
+
+Pydrime also accepts these legacy aliases:
+
+- `tw` for `twoWay`
+- `std` and `localToCloud` for `sourceToDestination`
+- `sb` and `localBackup` for `sourceBackup`
+- `dts` and `cloudToLocal` for `destinationToSource`
+- `db` and `cloudBackup` for `destinationBackup`
+
+Use canonical names in new sync configurations.
 
 **Ignore Files (.pydrignore):**
 
@@ -451,15 +518,22 @@ pydrime find-duplicates --delete
 
 ### Storage Usage
 
-Check your storage usage:
+Check storage for the configured workspace, or select one explicitly:
 
 ```bash
 pydrime usage
+pydrime usage --workspace 123
 ```
+
+Drime reports used and remaining space. PyDrime calculates total capacity as
+`used + available` and shows the percentage used.
 
 ### Vault Commands
 
 The vault provides encrypted file storage with client-side encryption:
+
+VaultConfig adoption and credential migration are deferred to a separate follow-up. This
+release keeps the existing vault configuration behavior.
 
 ```bash
 # Show vault information
@@ -1013,21 +1087,26 @@ pydrime rename test.txt file.txt -d "Desc" # Rename with description
 Delete one or more file or folder entries.
 
 ```bash
-pydrime rm [OPTIONS] ENTRY_IDENTIFIERS...
+pydrime rm [OPTIONS] [ENTRY_IDENTIFIERS]...
 ```
 
 **Arguments:**
 
-- `ENTRY_IDENTIFIERS`: One or more entry IDs or names to delete (names are resolved in
-  the current working directory)
+- `ENTRY_IDENTIFIERS`: One or more entry IDs or names to delete. Omit them when using
+  `--empty-trash`. Names are resolved in the current working directory.
 
 **Options:**
 
-- `--permanent`: Delete permanently (cannot be undone)
+- `--no-trash`: Delete specified entries permanently (cannot be undone)
+- `--empty-trash`: Permanently delete all trashed entries
+- `-y, --yes`: Skip confirmation (required for non-interactive use)
+- `-w, --workspace INTEGER`: Workspace ID (uses configured default if omitted)
 - `-k, --api-key TEXT`: Drime Cloud API key
 
-**Description:** Moves entries to trash or deletes them permanently. Requires
-confirmation before deletion. Supports both numeric IDs and file/folder names.
+**Description:** Moves entries to trash by default. `--no-trash` permanently deletes
+selected entries, while `--empty-trash` permanently removes all trashed entries.
+Destructive operations prompt for confirmation. Use `--yes` for non-interactive
+operation.
 
 **Examples:**
 
@@ -1037,7 +1116,8 @@ pydrime rm test1.txt                    # Delete by name
 pydrime rm drime_test                   # Delete folder by name
 pydrime rm test1.txt test2.txt          # Delete multiple files
 pydrime rm 480424796 drime_test         # Mix IDs and names
-pydrime rm --permanent test1.txt        # Permanent deletion
+pydrime rm --no-trash test1.txt        # Permanent deletion
+pydrime rm --empty-trash --yes             # Permanently empty the trash
 ```
 
 ### share
@@ -1095,33 +1175,23 @@ workspaces you have access to.
 ### Setup Development Environment
 
 ```bash
-# Install with dev dependencies
-pip install -e ".[dev]"
+# Install with development dependencies
+uv pip install -e ".[dev]"
 
 # Run tests
 pytest
 
 # Format code
-black src/
+ruff format .
 
 # Lint code
-ruff check src/
+ruff check .
 ```
 
 ## API Integration Notes
 
-This tool is designed to work with the Drime Cloud API. The current implementation
-includes placeholder endpoints that need to be updated based on the actual API
-documentation.
-
-### TODO: Update API Endpoints
-
-The following files contain placeholder API endpoints that should be updated once the
-API documentation is available:
-
-- `pydrime/api.py`: Update `upload_file()`, `create_directory()`, and `list_files()`
-  endpoints
-- Authentication method may need adjustment based on actual API requirements
+PyDrime follows the current Drime API contracts. See `docs/api.rst` for the Python API
+reference and `docs/cli.rst` for CLI operations and command behavior.
 
 ## Troubleshooting
 

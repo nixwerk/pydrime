@@ -89,3 +89,12 @@ def test_built_wheel_contains_and_runs_cli(tmp_path: Path) -> None:
         text=True,
     )
     assert "version" in cli_result.stdout.lower()
+
+
+def test_python_and_syncengine_requirements_match_supported_runtime() -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    project_metadata = (project_root / "pyproject.toml").read_text(encoding="utf-8")
+
+    assert 'requires-python = ">=3.10"' in project_metadata
+    assert '"syncengine>=0.4.0,<0.5"' in project_metadata
+    assert "Programming Language :: Python :: 3.9" not in project_metadata

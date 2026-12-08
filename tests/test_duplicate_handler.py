@@ -178,7 +178,19 @@ class TestHandleRename:
 
         assert handler.rename_map["test.txt"] == "test (1).txt"
         mock_client.get_available_name.assert_called_once_with(
-            "test.txt", workspace_id=0
+            "test.txt", parent_id=None, workspace_id=0
+        )
+
+    def test_rename_uses_target_parent_for_available_name(self):
+        mock_client = MagicMock()
+        out = OutputFormatter(json_output=False, quiet=False)
+        handler = DuplicateHandler(mock_client, out, 37, "rename", parent_id=10)
+        handler._resolve_parent_folder_id = MagicMock(return_value=42)
+
+        handler._handle_rename("test.txt", "folder/test.txt")
+
+        mock_client.get_available_name.assert_called_once_with(
+            "test.txt", parent_id=42, workspace_id=37
         )
 
     def test_rename_falls_back_to_skip_on_error(self, tmp_path):

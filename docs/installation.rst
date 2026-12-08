@@ -3,9 +3,9 @@ Installation
 
 Requirements
 ------------
-
-* Python 3.9 or higher
+* Python 3.10 or higher
 * pip or uv package manager
+* syncengine ``>=0.4.0,<0.5`` (installed automatically as a dependency)
 
 From Source
 -----------
@@ -30,10 +30,6 @@ To install with development dependencies (for testing and linting):
 
 .. code-block:: bash
 
-   # Using pip
-   pip install -e ".[dev]"
-
-   # Or using uv
    uv pip install -e ".[dev]"
 
 Verify Installation

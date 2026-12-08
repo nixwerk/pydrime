@@ -1,7 +1,6 @@
 """Sync command for PyDrime CLI."""
 
 import logging
-import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -9,11 +8,9 @@ import click
 from syncengine import (  # type: ignore[import-not-found]
     ComparisonMode,
     SyncConfig,
-    SyncConfigError,
     SyncEngine,
     SyncMode,
     SyncPair,
-    load_sync_pairs_from_json,
 )
 
 from ..api import DrimeClient
@@ -33,6 +30,12 @@ from ..workspace_utils import (
     resolve_workspace_identifier,
 )
 from .adapters import _DrimeClientAdapter, create_entries_manager_factory
+from .sync_compat import (
+    load_sync_pairs_config,
+    parse_sync_mode,
+    parse_sync_pair_literal,
+    sync_result_to_dict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -178,12 +181,12 @@ def sync(
     PATH: Local directory to sync OR literal sync pair in format:
           /local/path:syncMode:/remote/path
 
-    Sync Modes:
-      - twoWay (tw): Mirror every action in both directions
-      - localToCloud (std): Mirror local actions to cloud only
-      - localBackup (sb): Upload to cloud, never delete
-      - cloudToLocal (dts): Mirror cloud actions to local only
-      - cloudBackup (db): Download from cloud, never delete
+    Canonical Sync Modes:
+      - twoWay (tw): Mirror changes in both directions
+      - sourceToDestination (std, localToCloud): Apply local changes to Drime only
+      - sourceBackup (sb, localBackup): Upload without remote deletion
+      - destinationToSource (dts, cloudToLocal): Apply Drime changes locally only
+      - destinationBackup (db, cloudBackup): Download without local deletion
 
     Ignore Files (.pydrignore):
       Place a .pydrignore file in any directory to exclude files from sync.
@@ -230,10 +233,10 @@ def sync(
 
         # Literal sync pairs with explicit modes
         pydrime sync /home/user/docs:twoWay:/Documents
-        pydrime sync /home/user/pics:localToCloud:/Pictures
-        pydrime sync ./local:localBackup:/Backup
-        pydrime sync ./data:cloudToLocal:/CloudData
-        pydrime sync ./archive:cloudBackup:/Archive
+        pydrime sync /home/user/pics:sourceToDestination:/Pictures
+        pydrime sync ./local:sourceBackup:/Backup
+        pydrime sync ./data:destinationToSource:/CloudData
+        pydrime sync ./archive:destinationBackup:/Archive
 
         # With abbreviations
         pydrime sync /home/user/pics:tw:/Pictures
@@ -289,8 +292,8 @@ def sync(
 
         config_path = Path(config_file)
         try:
-            sync_pairs_data = load_sync_pairs_from_json(config_path)
-        except SyncConfigError as e:
+            sync_pairs_data = load_sync_pairs_config(config_path)
+        except ValueError as e:
             out.error(str(e))
             ctx.exit(1)
             return  # For type checker
@@ -327,7 +330,7 @@ def sync(
             config_pair = SyncPair(
                 source=Path(pair_data["local"]),
                 destination=pair_data["remote"],
-                sync_mode=SyncMode.from_string(pair_data["syncMode"]),
+                sync_mode=parse_sync_mode(pair_data["syncMode"]),
                 storage_id=resolved_workspace_id,
                 disable_source_trash=pair_data.get("disableLocalTrash", False),
                 ignore=pair_data.get("ignore", []),
@@ -367,7 +370,9 @@ def sync(
                 )
 
                 # Wrap client in adapter for syncengine compatibility
-                adapted_client = _DrimeClientAdapter(client)
+                adapted_client = _DrimeClientAdapter(
+                    client, workspace_id=config_pair.storage_id
+                )
 
                 # Use SIZE_ONLY comparison mode to avoid expensive MD5 computation
                 # and unreliable mtime comparison
@@ -410,6 +415,7 @@ def sync(
                         max_workers=workers,
                         start_delay=start_delay,
                     )
+                stats = sync_result_to_dict(stats)
 
                 # Display summary stats when using progress display
                 # (engine output is suppressed during progress display)
@@ -479,36 +485,20 @@ def sync(
         ctx.exit(1)
         return  # For type checker
 
-    # Detect if path is a literal sync pair format
-    # Format: /local:mode:/remote (3 parts) or /local:/remote (2 parts)
-    # On Windows, paths like C:\Users\... have a colon after drive letter,
-    # so we need to handle this case specially.
-    # A literal pair must have colons that are NOT drive letter colons.
-    # We detect this by checking if the path looks like a Windows drive path.
-
-    # Check if path starts with a Windows drive letter (e.g., C:, D:)
-    # If so, only consider colons after the drive letter for splitting
-    windows_drive_match = re.match(r"^([A-Za-z]:)", path)
-    if windows_drive_match:
-        # Windows path: split only on colons after the drive letter
-        drive = windows_drive_match.group(1)
-        rest_of_path = path[len(drive) :]
-        parts = rest_of_path.split(":")
-        # Prepend the drive to the first part
-        if parts:
-            parts[0] = drive + parts[0]
-    else:
-        parts = path.split(":")
-
-    is_literal_pair = len(parts) >= 2 and len(parts) <= 3
-
+    # Parse a documented literal pair, distinguishing Windows drive paths.
+    try:
+        parsed_pair = parse_sync_pair_literal(path)
+    except ValueError as error:
+        out.error(f"Invalid sync pair format: {error}")
+        ctx.exit(1)
+        return
     # Use default workspace if none specified
     if workspace is None:
         workspace = config.get_default_workspace() or 0
 
     # Parse path and create sync pair
     pair: SyncPair  # Type hint to satisfy type checker
-    if is_literal_pair:
+    if parsed_pair is not None:
         # Path is a literal sync pair: /local:mode:/remote
         if remote_path is not None:
             out.error(
@@ -517,19 +507,14 @@ def sync(
             )
             ctx.exit(1)
 
-        try:
-            pair = SyncPair.parse_literal(path)
-            pair.storage_id = workspace
-            source_path = pair.source
+        pair = parsed_pair
+        pair.storage_id = workspace
+        source_path = pair.source
 
-            if not out.quiet:
-                out.info(f"Parsed sync pair: {pair.sync_mode.value}")
-                out.info(f"  Local:  {pair.source}")
-                out.info(f"  Remote: {pair.destination}")
-        except ValueError as e:
-            out.error(f"Invalid sync pair format: {e}")
-            ctx.exit(1)
-            return  # Unreachable, but helps type checker
+        if not out.quiet:
+            out.info(f"Parsed sync pair: {pair.sync_mode.value}")
+            out.info(f"  Local:  {pair.source}")
+            out.info(f"  Remote: {pair.destination}")
     else:
         # Path is a simple directory path
         source_path = Path(path)
@@ -579,7 +564,7 @@ def sync(
         )
 
         # Create sync engine with client adapter
-        client_adapter = _DrimeClientAdapter(client)
+        client_adapter = _DrimeClientAdapter(client, workspace_id=pair.storage_id)
 
         # Use SIZE_ONLY comparison mode to avoid expensive MD5 computation
         # and unreliable mtime comparison (Drime doesn't preserve original mtimes)
@@ -609,6 +594,7 @@ def sync(
                 start_delay=start_delay,
                 out=out,  # Pass CLI output for pre-sync status
             )
+            stats = sync_result_to_dict(stats)
         else:
             stats = engine.sync_pair(
                 pair,
@@ -620,6 +606,7 @@ def sync(
                 max_workers=workers,
                 start_delay=start_delay,
             )
+            stats = sync_result_to_dict(stats)
 
         # Display summary stats when using progress display
         # (engine output is suppressed during progress display)

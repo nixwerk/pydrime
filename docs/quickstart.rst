@@ -360,15 +360,22 @@ Synchronize local directory with Drime Cloud:
 
    # Using sync modes explicitly
    pydrime sync /home/user/docs:twoWay:/Documents
-   pydrime sync ./backup:localBackup:/Backup
+   pydrime sync ./backup:sourceBackup:/Backup
 
-Available sync modes:
+Canonical syncengine modes:
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-* ``twoWay`` (``tw``) - Mirror changes in both directions
-* ``localToCloud`` (``ltc``) - Upload local changes only
-* ``localBackup`` (``lb``) - Upload to cloud, never delete
-* ``cloudToLocal`` (``ctl``) - Download cloud changes only
-* ``cloudBackup`` (``cb``) - Download from cloud, never delete
+* ``twoWay`` - Mirror changes in both directions
+* ``sourceToDestination`` - Apply local changes to Drime only
+* ``sourceBackup`` - Upload local changes without deleting remote entries
+* ``destinationToSource`` - Apply Drime changes locally only
+* ``destinationBackup`` - Download remote changes without deleting local entries
+
+Pydrime also accepts these legacy aliases: ``tw`` for ``twoWay``; ``std`` and
+``localToCloud`` for ``sourceToDestination``; ``sb`` and ``localBackup`` for
+``sourceBackup``; ``dts`` and ``cloudToLocal`` for ``destinationToSource``; and
+``db`` and ``cloudBackup`` for ``destinationBackup``. Use canonical names in new
+sync configurations.
 
 Preview sync changes without syncing:
 
@@ -395,11 +402,31 @@ Find and optionally delete duplicate files:
 Storage Usage
 ~~~~~~~~~~~~~
 
-Check your storage usage:
+Check storage for the configured workspace, or select one explicitly:
 
 .. code-block:: bash
 
    pydrime usage
+   pydrime usage --workspace 123
+
+Drime reports used and remaining space. PyDrime calculates total capacity as
+``used + available`` and shows the percentage used.
+
+Drime User, Workspace, and Integrity Operations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: bash
+
+   pydrime whoami
+   pydrime workspace-files --workspace 123
+   pydrime notifications --per-page 20 --page 1
+   pydrime verify-integrity 123 --file ./report.pdf
+   pydrime extract 321 --parent 0 --password
+
+The archive password option prompts using hidden input. Do not pass archive
+passwords as command-line values. Destructive file and workspace commands prompt
+for confirmation by default; pass ``--yes`` for non-interactive use.
+
 
 Server Features
 ~~~~~~~~~~~~~~~

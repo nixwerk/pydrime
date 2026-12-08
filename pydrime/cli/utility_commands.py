@@ -166,12 +166,10 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
 
 
 @click.command()
+@click.option("--workspace", type=int, default=None, help="Workspace ID")
 @click.pass_context
-def usage(ctx: Any) -> None:
-    """Display storage space usage information.
-
-    Shows how much storage you've used and how much is available.
-    """
+def usage(ctx: Any, workspace: Optional[int]) -> None:
+    """Display storage space usage information."""
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
 
@@ -180,21 +178,22 @@ def usage(ctx: Any) -> None:
         out.info("Run 'pydrime init' to configure your API key")
         ctx.exit(1)
 
+    workspace_id = workspace
+    if workspace_id is None:
+        workspace_id = config.get_default_workspace() or 0
     try:
         client = DrimeClient(api_key=api_key)
-        result = client.get_space_usage()
+        result = client.get_space_usage(workspace_id=workspace_id)
 
         if out.json_output:
             out.output_json(result)
             return
 
         if isinstance(result, dict):
-            used = result.get("used", 0)
-            total = result.get("available", 0)
-            available = total - used
-            percentage = (used / total * 100) if total > 0 else 0
-
-            # Text format - one-liner
+            used = int(result.get("used", 0))
+            available = int(result.get("available", 0))
+            total = used + available
+            percentage = (used / total * 100.0) if total else 0.0
             out.print(
                 f"Used: {out.format_size(used)} | "
                 f"Available: {out.format_size(available)} | "
@@ -205,8 +204,8 @@ def usage(ctx: Any) -> None:
             out.warning("Unexpected response format")
             out.output_json(result)
 
-    except DrimeAPIError as e:
-        out.error(str(e))
+    except DrimeAPIError as exc:
+        out.error(str(exc))
         ctx.exit(1)
 
 

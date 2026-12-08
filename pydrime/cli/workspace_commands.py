@@ -194,11 +194,11 @@ def workspaces(ctx: Any) -> None:
     "--workspace",
     "-w",
     type=int,
-    default=0,
-    help="Workspace ID (default: 0 for personal workspace)",
+    default=None,
+    help="Workspace ID (defaults to the configured workspace)",
 )
 @click.pass_context
-def folders(ctx: Any, workspace: int) -> None:
+def folders(ctx: Any, workspace: Optional[int]) -> None:
     """List all folders in a workspace.
 
     Shows folder ID, name, parent ID, and path for all folders
@@ -207,6 +207,8 @@ def folders(ctx: Any, workspace: int) -> None:
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
 
+    if workspace is None:
+        workspace = config.get_default_workspace() or 0
     if not config.is_configured() and not api_key:
         out.error("API key not configured.")
         out.info("Run 'pydrime init' to configure your API key")

@@ -1,0 +1,291 @@
+"""Tests for the Drime API CLI commands."""
+
+import base64
+import hashlib
+from collections.abc import Iterator
+from unittest.mock import Mock, patch
+
+import pytest
+from click.testing import CliRunner
+
+from pydrime.cli import main
+from pydrime.cli.api_command_helpers import require_confirmation
+from pydrime.exceptions import DrimeAPIError
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture
+def api_client() -> Iterator[Mock]:
+    with (
+        patch(
+            "pydrime.cli.api_command_helpers.config.is_configured",
+            return_value=True,
+        ),
+        patch(
+            "pydrime.cli.api_command_helpers.config.get_default_workspace",
+            return_value=9,
+        ),
+        patch("pydrime.cli.api_command_helpers.DrimeClient") as client_class,
+        patch("pydrime.cli.utility_commands.DrimeClient") as utility_client_class,
+        patch("pydrime.cli.file_management_commands.DrimeClient") as file_client_class,
+    ):
+        client = Mock()
+        client_class.return_value = client
+        utility_client_class.return_value = client
+        file_client_class.return_value = client
+        yield client
+
+
+def test_user_workspace_and_notifications_commands(runner, api_client):
+    api_client.get_logged_user.return_value = {"user": {"id": 4, "email": "a@b.c"}}
+    result = runner.invoke(main, ["--json", "whoami"])
+    assert result.exit_code == 0
+    assert '"email": "a@b.c"' in result.output
+
+    api_client.get_workspace.return_value = {"id": 7, "name": "Team"}
+    result = runner.invoke(main, ["--json", "workspace-get", "7"])
+    assert result.exit_code == 0
+    assert '"name": "Team"' in result.output
+    api_client.get_workspace.assert_called_once_with(7)
+
+    api_client.create_workspace.return_value = {"id": 8, "name": "New"}
+    result = runner.invoke(main, ["workspace-create", "New"])
+    assert result.exit_code == 0
+    api_client.create_workspace.assert_called_once_with("New")
+
+    api_client.update_workspace.return_value = {"id": 8, "name": "Renamed"}
+    result = runner.invoke(main, ["workspace-update", "8", "--name", "Renamed"])
+    assert result.exit_code == 0
+    api_client.update_workspace.assert_called_once_with(8, "Renamed")
+
+    api_client.get_workspace_roles.return_value = {"data": [{"id": 1, "name": "owner"}]}
+    result = runner.invoke(main, ["workspace-roles"])
+    assert result.exit_code == 0
+    assert "owner" in result.output
+
+    api_client.get_notifications.return_value = {
+        "data": [{"id": 3, "message": "Updated"}],
+        "current_page": 3,
+    }
+    result = runner.invoke(main, ["notifications", "--per-page", "25", "--page", "3"])
+    assert result.exit_code == 0
+    assert "Updated" in result.output
+    api_client.get_notifications.assert_called_once_with(25, 3)
+
+
+def test_workspace_delete_confirmation_and_yes(runner, api_client):
+    result = runner.invoke(main, ["workspace-delete", "4"])
+    assert result.exit_code == 1
+    assert "--yes is required" in result.output
+    api_client.delete_workspace.assert_not_called()
+
+    api_client.delete_workspace.return_value = {"status": "deleted"}
+    result = runner.invoke(main, ["--json", "workspace-delete", "4", "--yes"])
+    assert result.exit_code == 0
+    assert '"status": "deleted"' in result.output
+    api_client.delete_workspace.assert_called_once_with(4)
+
+
+def test_interactive_confirmation_defaults_to_no(monkeypatch):
+    stdin = Mock()
+    stdin.isatty.return_value = True
+    confirm = Mock(return_value=False)
+    monkeypatch.setattr("pydrime.cli.api_command_helpers.sys.stdin", stdin)
+    monkeypatch.setattr("pydrime.cli.api_command_helpers.click.confirm", confirm)
+
+    assert not require_confirmation(Mock(), Mock(), False, "Delete?", "delete")
+    confirm.assert_called_once_with("Delete?", default=False)
+
+
+def test_workspace_api_error_exits_nonzero(runner, api_client):
+    api_client.get_workspace.side_effect = DrimeAPIError("Access denied")
+
+    result = runner.invoke(main, ["workspace-get", "4"])
+
+    assert result.exit_code == 1
+    assert "Access denied" in result.output
+
+
+def test_workspace_avatar_encodes_image_data_url(runner, api_client, tmp_path):
+    image = tmp_path / "avatar.png"
+    image.write_bytes(b"png image bytes")
+    api_client.upload_workspace_avatar.return_value = {"status": "ok"}
+
+    result = runner.invoke(main, ["workspace-avatar", "6", str(image)])
+
+    assert result.exit_code == 0
+    expected_url = (
+        f"data:image/png;base64,{base64.b64encode(image.read_bytes()).decode('ascii')}"
+    )
+    api_client.upload_workspace_avatar.assert_called_once_with(6, expected_url)
+
+
+def test_workspace_files_and_usage_use_workspace_context(runner, api_client):
+    api_client.get_workspace_file_stats.return_value = {"files": 12, "size": 500}
+    result = runner.invoke(main, ["--json", "workspace-files"])
+    assert result.exit_code == 0
+    api_client.get_workspace_file_stats.assert_called_once_with(9)
+
+    api_client.get_space_usage.return_value = {"used": 100, "available": 300}
+    result = runner.invoke(main, ["usage"])
+    assert result.exit_code == 0
+    assert "Total: 400 B" in result.output
+    assert "Usage: 25.0%" in result.output
+    api_client.get_space_usage.assert_called_once_with(workspace_id=9)
+
+
+def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
+    api_client.update_file_entry.return_value = {"id": 10, "name": "renamed"}
+    result = runner.invoke(main, ["--json", "file-update", "10", "--name", "renamed"])
+    assert result.exit_code == 0
+    api_client.update_file_entry.assert_called_once_with(
+        10, name="renamed", description=None, workspace_id=9
+    )
+
+    api_client.set_file_metadata.return_value = {"status": "updated"}
+    result = runner.invoke(
+        main,
+        [
+            "--json",
+            "metadata",
+            "10",
+            "--last-modified",
+            "123",
+            "--exif-json",
+            '{"camera":"x"}',
+        ],
+    )
+    assert result.exit_code == 0
+    api_client.set_file_metadata.assert_called_once_with(
+        10,
+        last_modified=123,
+        exif_data={"camera": "x"},
+        live_photo_cid=None,
+    )
+
+    api_client.move_file_entries.return_value = {"status": "moved"}
+    result = runner.invoke(main, ["--json", "mv", "10", "20"])
+    assert result.exit_code == 0
+    api_client.move_file_entries.assert_called_once_with(
+        [10], destination_id=20, workspace_id=9
+    )
+
+    api_client.duplicate_file_entries.return_value = {"status": "copied"}
+    result = runner.invoke(main, ["--json", "cp", "10", "11", "20"])
+    assert result.exit_code == 0
+    api_client.duplicate_file_entries.assert_called_once_with(
+        [10, 11], destination_id=20, workspace_id=9
+    )
+
+    api_client.restore_file_entries.return_value = {"status": "restored"}
+    result = runner.invoke(main, ["--json", "restore", "10", "11"])
+    assert result.exit_code == 0
+    api_client.restore_file_entries.assert_called_once_with([10, 11])
+
+    local_file = tmp_path / "content.bin"
+    local_file.write_bytes(b"content" * 1024)
+    expected_hash = hashlib.sha256(local_file.read_bytes()).hexdigest()
+    api_client.check_file_hash.return_value = {"exists": True}
+    result = runner.invoke(main, ["--json", "hash-check", str(local_file)])
+    assert result.exit_code == 0
+    api_client.check_file_hash.assert_called_once_with(expected_hash, 9)
+
+    api_client.verify_file_integrity.return_value = {"valid": True}
+    result = runner.invoke(
+        main, ["--json", "verify-integrity", "10", "--file", str(local_file)]
+    )
+    assert result.exit_code == 0
+    api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
+
+    api_client.verify_file_integrity.reset_mock()
+    result = runner.invoke(
+        main,
+        ["--json", "verify-integrity", "10", "--sha256", expected_hash],
+    )
+    assert result.exit_code == 0
+    api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
+
+
+def test_extract_prompts_for_password_without_cli_secret(runner, api_client):
+    api_client.extract_archive.return_value = {"status": "extracted"}
+    result = runner.invoke(
+        main,
+        ["--json", "extract", "10", "--parent", "0", "--password"],
+        input="archive-secret\n",
+    )
+    assert result.exit_code == 0
+    assert "archive-secret" not in result.output
+    api_client.extract_archive.assert_called_once_with(
+        10, 0, password="archive-secret", workspace_id=9
+    )
+
+
+def test_remaining_file_api_commands(runner, api_client):
+    api_client.get_folder_count.return_value = 5
+    result = runner.invoke(main, ["--json", "folder-count", "20"])
+    assert result.exit_code == 0
+    assert '"count": 5' in result.output
+    api_client.get_folder_count.assert_called_once_with(20)
+
+    api_client.get_folder_path.return_value = {"path": [{"id": 20, "name": "Docs"}]}
+    result = runner.invoke(main, ["--json", "folder-path", "opaque-hash"])
+    assert result.exit_code == 0
+    api_client.get_folder_path.assert_called_once_with("opaque-hash")
+
+    api_client.get_available_name.return_value = "report (1).pdf"
+    result = runner.invoke(
+        main,
+        ["--json", "available-name", "report.pdf", "--parent", "20"],
+    )
+    assert result.exit_code == 0
+    assert '"name": "report (1).pdf"' in result.output
+    api_client.get_available_name.assert_called_once_with(
+        "report.pdf", parent_id=20, workspace_id=9
+    )
+
+    api_client.get_file_tags.return_value = {"data": [{"id": 2, "name": "work"}]}
+    result = runner.invoke(main, ["--json", "tags", "work"])
+    assert result.exit_code == 0
+    api_client.get_file_tags.assert_called_once_with("work")
+
+    api_client.get_file_backup_history.return_value = {"data": []}
+    result = runner.invoke(main, ["--json", "backups", "10"])
+    assert result.exit_code == 0
+    api_client.get_file_backup_history.assert_called_once_with(10, 9)
+
+    api_client.convert_file.return_value = {"status": "queued"}
+    result = runner.invoke(
+        main,
+        [
+            "--json",
+            "convert",
+            "--url",
+            "https://example.test/a",
+            "--filename",
+            "a.doc",
+            "--format",
+            "pdf",
+        ],
+    )
+    assert result.exit_code == 0
+    api_client.convert_file.assert_called_once_with(
+        "https://example.test/a", "a.doc", "pdf", 9
+    )
+
+
+def test_rm_empty_trash_and_noninteractive_safety(runner, api_client):
+    result = runner.invoke(main, ["rm", "--empty-trash"])
+    assert result.exit_code == 1
+    assert "--yes is required" in result.output
+    api_client.delete_file_entries.return_value = {"status": "ok"}
+    api_client.delete_file_entries.assert_not_called()
+
+    result = runner.invoke(main, ["--json", "rm", "--empty-trash", "--yes"])
+    assert result.exit_code == 0
+    api_client.delete_file_entries.assert_called_once_with(
+        [], delete_forever=True, workspace_id=9, empty_trash=True
+    )
