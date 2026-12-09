@@ -24,12 +24,16 @@ from .exceptions import (
     DrimeInvalidResponseError,
     DrimeNetworkError,
     DrimeNotFoundError,
+    DrimeOAuthError,
     DrimePermissionError,
+    DrimePolicyError,
     DrimeRateLimitError,
     DrimeSSLError,
     DrimeUploadError,
+    DrimeValidationError,
 )
 from .logging import log_api_request
+from .policy import Action, ExecutionPolicy, get_root_folder_id
 from .sharing import Permission as Permission
 from .sharing import SharingMixin
 from .utils import (
@@ -349,6 +353,48 @@ def _validate_sha256(digest: str) -> None:
         )
 
 
+def _resolve_upload_metadata(
+    file_path: Path,
+    last_modified: int | None,
+    file_hash: str | None,
+    preserve_mtime: bool,
+) -> tuple[int | None, str | None]:
+    """Resolve upload metadata defaults and validate a supplied content hash."""
+    if last_modified is None and preserve_mtime:
+        last_modified = int(file_path.stat().st_mtime * 1000)
+    if file_hash is not None:
+        _validate_sha256(file_hash)
+    return last_modified, file_hash
+
+
+def _upload_entry_metadata(
+    last_modified: int | None, file_hash: str | None
+) -> dict[str, int | str]:
+    """Return metadata fields accepted by S3 entry-registration endpoints."""
+    return {
+        key: value
+        for key, value in (
+            ("lastModified", last_modified),
+            ("fileHash", file_hash),
+        )
+        if value is not None
+    }
+
+
+def _calculate_file_sha256(file_path: Path) -> str:
+    """Calculate a file's SHA-256 digest without loading it into memory."""
+    digest = hashlib.sha256()
+    try:
+        with file_path.open("rb") as file_obj:
+            for chunk in iter(lambda: file_obj.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError as error:
+        raise DrimeUploadError(
+            f"Could not calculate SHA-256 for {file_path}: {error}"
+        ) from error
+    return digest.hexdigest()
+
+
 class DrimeClient(SharingMixin):
     """Client for interacting with Drime Cloud API."""
 
@@ -362,20 +408,38 @@ class DrimeClient(SharingMixin):
         s3_timeout: float = DEFAULT_S3_TIMEOUT,
         s3_max_retries: int = DEFAULT_S3_MAX_RETRIES,
         s3_retry_delay: float = DEFAULT_S3_RETRY_DELAY,
+        *,
+        token: str | None = None,
     ):
         """Initialize Drime API client.
 
         Args:
-            api_key: Optional API key (uses config if not provided)
-            api_url: Optional API URL (uses config if not provided)
-            max_retries: Maximum number of retry attempts for API requests (default: 3)
-            retry_delay: Initial delay between retries in seconds (default: 1.0)
-            timeout: Request timeout in seconds for API requests (default: 30.0)
-            s3_timeout: Request timeout for S3 uploads/downloads (default: 120.0)
-            s3_max_retries: Maximum retries for S3 operations (default: 3)
-            s3_retry_delay: Initial delay between S3 retries (default: 2.0)
+            api_key: Legacy alias for a personal access token.
+            api_url: Optional API URL (uses config if not provided).
+            max_retries: Maximum number of retry attempts for API requests.
+            retry_delay: Initial delay between API retries.
+            timeout: Request timeout in seconds for API requests.
+            s3_timeout: Request timeout in seconds for S3 operations.
+            s3_max_retries: Maximum retries for S3 operations.
+            s3_retry_delay: Initial delay between S3 retries.
+            token: Preferred personal access token argument.
+
+        Raises:
+            ValueError: If both ``token`` and the legacy ``api_key`` are passed.
         """
-        self.api_key = api_key or config.api_key
+        if token is not None and api_key is not None:
+            raise ValueError("Pass either token or api_key, not both.")
+        configured_token = getattr(config, "token", None) or getattr(
+            config, "api_key", None
+        )
+        self.token = (
+            token
+            if token is not None
+            else api_key
+            if api_key is not None
+            else configured_token
+        )
+        self.api_key = self.token
         self.api_url = api_url or config.api_url
         self.max_retries = max_retries
         self.retry_delay = retry_delay
@@ -384,9 +448,9 @@ class DrimeClient(SharingMixin):
         self.s3_max_retries = s3_max_retries
         self.s3_retry_delay = s3_retry_delay
 
-        if not self.api_key:
+        if not self.token:
             raise DrimeConfigError(
-                "API key not configured. Please set DRIME_API_KEY environment variable."
+                "Access token not configured. Set DRIME_API_TOKEN or DRIME_API_KEY."
             )
 
         self._client: httpx.Client | None = None
@@ -544,74 +608,466 @@ class DrimeClient(SharingMixin):
     def _handle_http_error(
         self, e: httpx.HTTPStatusError, attempt: int
     ) -> tuple[Exception, bool]:
-        """Handle HTTP errors and determine if retry should occur.
-
-        Args:
-            e: The HTTP error exception
-            attempt: Current attempt number
-
-        Returns:
-            Tuple of (exception to raise, should_retry)
-        """
+        """Parse a Drime error response and decide whether to retry it."""
         status_code = e.response.status_code
-
-        # Handle common HTTP status codes with user-friendly messages
         response_body = e.response.text
+        try:
+            parsed = e.response.json() if e.response.content else None
+        except ValueError:
+            parsed = None
+
+        error_data = parsed if isinstance(parsed, dict) else {}
+        message = next(
+            (
+                error_data.get(key)
+                for key in ("message", "error_description", "error", "detail")
+                if isinstance(error_data.get(key), str) and error_data[key]
+            ),
+            None,
+        )
+        if message is None:
+            default_messages = {
+                401: "Invalid or revoked access token",
+                403: "Access forbidden",
+                404: "Resource not found",
+                429: "Rate limit exceeded - please try again later",
+            }
+            message = (
+                response_body.strip()
+                if isinstance(response_body, str) and response_body.strip()
+                else default_messages.get(
+                    status_code, f"API request failed with status {status_code}"
+                )
+            )
+
+        details = error_data or None
+        errors = error_data.get("errors")
+        field_errors = None
+        if isinstance(errors, dict):
+            field_errors = {
+                str(field): [str(item) for item in value]
+                if isinstance(value, list)
+                else [str(value)]
+                for field, value in errors.items()
+            }
+
+        required_scope = error_data.get("required_scope")
+        if not isinstance(required_scope, str):
+            scope_match = re.search(
+                r"missing the required scope:\s*([\w.]+)", message, re.IGNORECASE
+            )
+            required_scope = scope_match.group(1) if scope_match else None
+
+        common = {
+            "status_code": status_code,
+            "response_body": response_body,
+            "details": details,
+            "required_scope": required_scope,
+        }
         if status_code == 401:
-            raise DrimeAuthenticationError(
-                "Invalid API key or unauthorized access",
-                status_code=status_code,
-                response_body=response_body,
-            ) from e
+            return DrimeAuthenticationError(message, **common), False
         if status_code == 403:
-            raise DrimePermissionError(
-                "Access forbidden - check your permissions",
-                status_code=status_code,
-                response_body=response_body,
-            ) from e
+            return DrimePermissionError(message, **common), False
         if status_code == 404:
-            raise DrimeNotFoundError(
-                "Resource not found",
-                status_code=status_code,
-                response_body=response_body,
-            ) from e
+            return DrimeNotFoundError(message, **common), False
+        if status_code == 422:
+            return (
+                DrimeValidationError(message, field_errors=field_errors, **common),
+                False,
+            )
+        if "error_description" in error_data:
+            return (
+                DrimeOAuthError(
+                    message,
+                    oauth_error=str(error_data.get("error", "")) or None,
+                    oauth_description=error_data.get("error_description"),
+                    **common,
+                ),
+                False,
+            )
         if status_code == 429:
             retry_after_header = e.response.headers.get("Retry-After")
             try:
                 retry_after = float(retry_after_header) if retry_after_header else None
             except ValueError:
                 retry_after = None
-            rate_error = DrimeRateLimitError(
-                "Rate limit exceeded - please try again later",
-                status_code=status_code,
-                response_body=response_body,
+            error = DrimeRateLimitError(
+                message,
                 retry_after=retry_after,
+                retryable=True,
+                **common,
             )
-            should_retry = attempt < self.max_retries
-            return (rate_error, should_retry)
+            return error, attempt < self.max_retries
 
-        error_msg = f"API request failed with status {status_code}"
-        try:
-            if e.response.content:
-                error_data = e.response.json()
-                if isinstance(error_data, dict):
-                    msg = (
-                        error_data.get("message")
-                        or error_data.get("error")
-                        or error_data.get("detail")
-                    )
-                    if msg:
-                        error_msg = f"{error_msg}: {msg}"
-        except Exception:
-            pass
-
+        retryable = 500 <= status_code < 600
         error = DrimeAPIError(
-            error_msg,
-            status_code=status_code,
-            response_body=response_body,
+            message,
+            retryable=retryable,
+            **common,
         )
-        should_retry = 500 <= status_code < 600 and attempt < self.max_retries
-        return (error, should_retry)
+        return error, retryable and attempt < self.max_retries
+
+    def _assert_entry_within_root(self, entry_id: int, workspace_id: int) -> None:
+        """Reject an entry unless its parent chain reaches the configured root."""
+        root_folder_id = get_root_folder_id(config.execution_policy)
+        if root_folder_id is None:
+            return
+
+        current_id = entry_id
+        visited: set[int] = set()
+        while current_id not in visited:
+            if current_id == root_folder_id:
+                return
+            visited.add(current_id)
+            result = self._request(
+                "GET",
+                f"/file-entries/{current_id}/model",
+                params={"workspaceId": workspace_id},
+                _skip_local_policy=True,
+            )
+            entry = result.get("fileEntry", result) if isinstance(result, dict) else {}
+            parent_id = entry.get("parent_id", entry.get("parentId"))
+            if parent_id is None or parent_id == 0:
+                break
+            try:
+                current_id = int(parent_id)
+            except (TypeError, ValueError):
+                break
+
+        raise DrimePolicyError(
+            f"Entry {entry_id} is outside the configured root folder {root_folder_id}.",
+            details={"entry_id": entry_id, "root_folder_id": root_folder_id},
+        )
+
+    def _assert_hash_within_root(self, hash_value: str, workspace_id: int) -> None:
+        """Resolve an opaque hash and require its entry to be inside the root."""
+        root_folder_id = get_root_folder_id(config.execution_policy)
+        if root_folder_id is None:
+            return
+        result = self._request(
+            "GET",
+            "/drive/file-entries",
+            params={"workspaceId": workspace_id, "query": hash_value},
+            _skip_local_policy=True,
+        )
+        entries = result.get("data", []) if isinstance(result, dict) else []
+        entry = next(
+            (
+                row
+                for row in entries
+                if isinstance(row, dict) and row.get("hash") == hash_value
+            ),
+            None,
+        )
+        if entry is None or not isinstance(entry.get("id"), int):
+            raise DrimePolicyError(
+                f"Could not verify hash '{hash_value}' against the configured root.",
+                details={"root_folder_id": root_folder_id},
+            )
+        self._assert_entry_within_root(entry["id"], workspace_id)
+
+    def _enforce_root_containment(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any],
+        payload: dict[str, Any] | None,
+        workspace_id: int,
+    ) -> None:
+        """Constrain file-entry reads and mutations to the configured root."""
+        policy = config.execution_policy
+        root_folder_id = get_root_folder_id(policy)
+        if root_folder_id is None:
+            return
+        vault_keys = {"vault", "vaultid", "vault_id"}
+        has_vault_scope = any(
+            key.lower() in vault_keys and value not in (None, False, 0, "")
+            for source in (params, payload)
+            if isinstance(source, dict)
+            for key, value in source.items()
+        )
+        if (
+            "vault" in path.split("/")
+            or has_vault_scope
+            or path in {"/file-entries/hash/check", "/uploads/validate"}
+        ):
+            raise DrimePolicyError(
+                "This operation cannot be constrained to the configured root.",
+                details={"root_folder_id": root_folder_id, "endpoint": path},
+            )
+        if isinstance(payload, dict) and payload.get(
+            "emptyTrash", payload.get("empty_trash")
+        ):
+            raise DrimePolicyError(
+                "Emptying the global trash is not allowed for a rooted profile.",
+                details={"root_folder_id": root_folder_id},
+            )
+
+        self._enforce_root_global_view(path, root_folder_id)
+        if path == "/drive/file-entries":
+            self._enforce_root_file_listing(params, root_folder_id, workspace_id)
+
+        hash_match = re.search(r"/file-entries/download/([^/]+)$", path)
+        if hash_match:
+            self._assert_hash_within_root(hash_match.group(1), workspace_id)
+        folder_path_match = re.search(r"/folders/([^/]+)/path$", path)
+        if folder_path_match:
+            self._assert_hash_within_root(folder_path_match.group(1), workspace_id)
+        entry_match = re.search(r"/file-entries/(\d+)(?:/|$)", path)
+        if entry_match:
+            self._assert_entry_within_root(int(entry_match.group(1)), workspace_id)
+        folder_id_match = re.search(r"/folders/(\d+)(?:/|$)", path)
+        if folder_id_match:
+            self._assert_entry_within_root(int(folder_id_match.group(1)), workspace_id)
+
+        self._enforce_root_payload(method, path, payload, root_folder_id, workspace_id)
+        self._enforce_root_parameters(params, workspace_id)
+
+    @staticmethod
+    def _enforce_root_global_view(path: str, root_folder_id: int) -> None:
+        global_paths = path in {
+            "/notifications",
+            "/file-entry-tags",
+            "/workspaces",
+        } or path.startswith(("/users/", "/notes", "/notifications/"))
+        global_view = (
+            path
+            in {
+                "/me/workspaces",
+                "/workspace_roles",
+                "/user/space-usage",
+                "/workspace_files",
+            }
+            or global_paths
+        )
+        if global_view:
+            raise DrimePolicyError(
+                "Rooted profiles deny unscoped global operations.",
+                details={"root_folder_id": root_folder_id, "endpoint": path},
+            )
+
+    def _enforce_root_file_listing(
+        self,
+        params: dict[str, Any],
+        root_folder_id: int,
+        workspace_id: int,
+    ) -> None:
+        global_filters = (
+            "deletedOnly",
+            "starredOnly",
+            "recentOnly",
+            "sharedOnly",
+        )
+        global_page_id = params.get("pageId") in {
+            "recent",
+            "trash",
+            "starred",
+            "shared",
+        }
+        if any(params.get(key) for key in global_filters) or global_page_id:
+            raise DrimePolicyError(
+                "Rooted profiles deny unscoped global file views.",
+                details={"root_folder_id": root_folder_id},
+            )
+
+        parent_ids = params.get("parentIds")
+        if parent_ids:
+            return
+        if parent_ids is not None and parent_ids != []:
+            raise DrimePolicyError(
+                "Rooted file listings require an explicit parent ID list.",
+                details={"root_folder_id": root_folder_id},
+            )
+        folder_hash = params.get("folderId")
+        page_id = params.get("pageId")
+        query = params.get("query")
+        if folder_hash:
+            self._assert_hash_within_root(str(folder_hash), workspace_id)
+        elif page_id and not global_page_id:
+            self._assert_hash_within_root(str(page_id), workspace_id)
+        elif query:
+            self._assert_hash_within_root(str(query), workspace_id)
+        elif not global_page_id:
+            params["parentIds"] = [root_folder_id]
+
+    def _enforce_root_payload(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None,
+        root_folder_id: int,
+        workspace_id: int,
+    ) -> None:
+        if not isinstance(payload, dict):
+            return
+        parent_id = payload.get("parentId", payload.get("parent_id"))
+        parent_scoped = method != "GET" and (
+            path.endswith("/folders")
+            or path.startswith(("/s3/", "/uploads/", "/entry/"))
+            or path.endswith("/extract")
+        )
+        if parent_id in (None, 0) and parent_scoped:
+            payload["parentId"] = root_folder_id
+            parent_id = root_folder_id
+        if parent_id is not None:
+            self._assert_entry_within_root(int(parent_id), workspace_id)
+
+        for key in ("entryIds", "entry_ids"):
+            entry_ids = payload.get(key)
+            if isinstance(entry_ids, list):
+                for entry_id in entry_ids:
+                    self._assert_entry_within_root(int(entry_id), workspace_id)
+        for key in ("destinationId", "destination_id"):
+            destination_id = payload.get(key)
+            if destination_id is not None:
+                self._assert_entry_within_root(int(destination_id), workspace_id)
+
+    def _enforce_root_parameters(
+        self, params: dict[str, Any], workspace_id: int
+    ) -> None:
+        for key in ("parentIds", "parent_ids"):
+            parent_ids = params.get(key)
+            if isinstance(parent_ids, list):
+                for parent_id in parent_ids:
+                    self._assert_entry_within_root(int(parent_id), workspace_id)
+        for key in ("parentId", "parent_id", "file_id"):
+            entry_id = params.get(key)
+            if entry_id not in (None, 0):
+                self._assert_entry_within_root(int(entry_id), workspace_id)
+
+    def _resolve_local_workspace_context(
+        self,
+        path: str,
+        kwargs: dict[str, Any],
+        policy: ExecutionPolicy,
+    ) -> tuple[Any, Any, int | None]:
+        params = kwargs.get("params")
+        payload = kwargs.get("json")
+        requested_workspace_ids: list[Any] = []
+        for source in (params, payload):
+            if isinstance(source, dict):
+                requested_workspace_ids.extend(
+                    source[key]
+                    for key in ("workspaceId", "workspace_id")
+                    if source.get(key) is not None
+                )
+        workspace_match = re.search(r"/workspace/(\d+)(?:/|$)", path)
+        if workspace_match:
+            requested_workspace_ids.append(int(workspace_match.group(1)))
+        workspace_id = requested_workspace_ids[0] if requested_workspace_ids else None
+        workspace_scoped = path.startswith(
+            (
+                "/drive/file-entries",
+                "/file-entries",
+                "/folders",
+                "/uploads",
+                "/s3",
+                "/entry",
+            )
+        )
+        policy_locked = isinstance(policy, ExecutionPolicy) and policy.locked
+        if (
+            (policy_locked or get_root_folder_id(policy) is not None)
+            and workspace_scoped
+            and workspace_id is None
+        ):
+            workspace_id = policy.workspace_id
+            if isinstance(params, dict):
+                params["workspaceId"] = workspace_id
+            elif isinstance(payload, dict):
+                payload["workspaceId"] = workspace_id
+            else:
+                params = {"workspaceId": workspace_id}
+                kwargs["params"] = params
+            requested_workspace_ids.append(workspace_id)
+        for requested_workspace_id in requested_workspace_ids:
+            requested_id = int(requested_workspace_id)
+            policy.resolve_workspace(requested_id)
+            if (
+                get_root_folder_id(policy) is not None
+                and requested_id != policy.workspace_id
+            ):
+                raise DrimePolicyError(
+                    f"Profile '{policy.profile_name}' is rooted in workspace "
+                    f"{policy.workspace_id}; requested workspace "
+                    f"{requested_id} is denied.",
+                    details={
+                        "profile": policy.profile_name,
+                        "workspace_id": policy.workspace_id,
+                        "requested_workspace_id": requested_id,
+                    },
+                )
+        return params, payload, int(workspace_id) if workspace_id is not None else None
+
+    def _enforce_local_policy(
+        self, method: str, endpoint: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Apply the active profile's local action and workspace restrictions."""
+        policy = config.execution_policy
+        path = endpoint.split("?", 1)[0].rstrip("/").lower()
+        params, payload, workspace_id = self._resolve_local_workspace_context(
+            path, kwargs, policy
+        )
+        method = method.upper()
+        discovery = path in {"/me/workspaces", "/workspace_roles"}
+        if discovery:
+            policy.require(Action.GLOBAL_VIEW)
+            if not policy.allow_workspace_discovery:
+                raise DrimePolicyError(
+                    f"Profile '{policy.profile_name}' denies workspace discovery.",
+                    details={"profile": policy.profile_name},
+                )
+            return
+
+        params = params if isinstance(params, dict) else {}
+        method_override = str(params.get("_method", "")).upper()
+        delete_forever = isinstance(payload, dict) and bool(
+            payload.get("deleteForever", payload.get("delete_forever", False))
+        )
+        global_file_view = path == "/drive/file-entries" and (
+            any(
+                params.get(key)
+                for key in ("deletedOnly", "starredOnly", "recentOnly", "sharedOnly")
+            )
+            or params.get("pageId") in {"recent", "trash", "starred", "shared"}
+        )
+        if "vault" in path:
+            action = Action.VAULT
+        elif global_file_view:
+            action = Action.GLOBAL_VIEW
+        elif path in {"/user/space-usage", "/workspace_files"}:
+            action = Action.GLOBAL_VIEW
+        elif path.startswith("/workspace") and method != "GET":
+            action = Action.WORKSPACE_ADMIN
+        elif "share" in path or "sharing" in path:
+            action = Action.SHARE
+        elif "move" in path:
+            action = Action.MOVE
+        elif delete_forever:
+            action = Action.DELETE_FOREVER
+        elif "delete" in path or method == "DELETE" or method_override == "DELETE":
+            action = Action.DELETE
+        elif method == "POST" and path.endswith("/folders"):
+            action = Action.MKDIR
+        elif method in {"PUT", "PATCH"} and "file-entries" in path:
+            action = Action.RENAME
+        elif method == "GET":
+            action = Action.READ
+        else:
+            action = Action.WRITE
+        policy.require(action)
+        if get_root_folder_id(policy) is not None:
+            request_params = kwargs.get("params")
+            if not isinstance(request_params, dict):
+                request_params = {}
+                kwargs["params"] = request_params
+            request_payload = kwargs.get("json")
+            if not isinstance(request_payload, dict):
+                request_payload = None
+            root_workspace = policy.resolve_workspace(workspace_id)
+            self._enforce_root_containment(
+                method, path, request_params, request_payload, root_workspace
+            )
 
     def _request(self, method: str, endpoint: str, **kwargs: Any) -> Any:
         """Make an API request with retry logic.
@@ -627,6 +1083,8 @@ class DrimeClient(SharingMixin):
         Raises:
             DrimeAPIError: If the request fails after all retries
         """
+        if not kwargs.pop("_skip_local_policy", False):
+            self._enforce_local_policy(method, endpoint, kwargs)
         url = f"{self.api_url}/{endpoint.lstrip('/')}"
         last_exception: Exception | None = None
         client = self._get_client()
@@ -642,6 +1100,22 @@ class DrimeClient(SharingMixin):
 
         for attempt in range(self.max_retries + 1):
             try:
+                files = kwargs.get("files")
+                if files:
+                    file_specs = (
+                        files.values()
+                        if isinstance(files, dict)
+                        else (spec for _, spec in files)
+                    )
+                    for spec in file_specs:
+                        file_obj = (
+                            spec[1]
+                            if isinstance(spec, tuple) and len(spec) > 1
+                            else spec
+                        )
+                        seek = getattr(file_obj, "seek", None)
+                        if callable(seek):
+                            seek(0)
                 response = client.request(method, url, **kwargs)
                 response.raise_for_status()
 
@@ -919,103 +1393,81 @@ class DrimeClient(SharingMixin):
         workspace_id: int = 0,
         parent_id: int | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
+        last_modified: int | None = None,
+        file_hash: str | None = None,
+        preserve_mtime: bool = True,
     ) -> Any:
-        """Upload a file using simple multipart form upload.
-
-        This method uploads the file directly to the API server using
-        multipart form data. This is the most reliable method for smaller
-        files (< 30MB).
+        """Upload a file with the Drime API's direct multipart endpoint.
 
         Args:
-            file_path: Local path to the file
-            relative_path: Relative path where file should be stored
-            workspace_id: ID of the workspace (default: 0 for personal)
-            parent_id: Optional parent folder ID
-            progress_callback: Optional callback function(bytes_uploaded,
-                total_bytes) for tracking upload progress
+            file_path: Local path to the file.
+            relative_path: Relative path where the file should be stored.
+            workspace_id: Workspace ID, where 0 is the personal workspace.
+            parent_id: Optional parent folder ID.
+            progress_callback: Optional upload progress callback.
+            last_modified: Optional source modification time in epoch milliseconds.
+            file_hash: Optional hexadecimal SHA-256 digest.
+            preserve_mtime: Include the source modification time when not overridden.
 
         Returns:
-            Upload response data with 'status' and 'fileEntry' keys
+            The upload response data.
 
         Raises:
-            DrimeUploadError: If upload fails
-            DrimeFileNotFoundError: If file doesn't exist
+            DrimeAPIError: If the API request fails.
+            DrimeFileNotFoundError: If the local file does not exist.
         """
         if not file_path.exists():
             raise DrimeFileNotFoundError(str(file_path))
 
+        last_modified, file_hash = _resolve_upload_metadata(
+            file_path, last_modified, file_hash, preserve_mtime
+        )
         file_size = file_path.stat().st_size
         file_name = file_path.name
         mime_type = self._detect_mime_type(file_path)
-
-        # Build the relative path including filename
-        # relative_path can be:
-        # - None: upload to root with original filename
-        # - "folder/path": upload to folder/path/filename
-        # - "folder/path/filename.ext": use as-is (already includes filename)
         if relative_path:
-            # Check if relative_path already ends with the filename
-            if relative_path.endswith(f"/{file_name}") or relative_path == file_name:
-                full_relative_path = relative_path
-            else:
-                full_relative_path = f"{relative_path}/{file_name}"
+            full_relative_path = (
+                relative_path
+                if relative_path.endswith(f"/{file_name}") or relative_path == file_name
+                else f"{relative_path}/{file_name}"
+            )
         else:
             full_relative_path = file_name
 
-        # Report initial progress
         if progress_callback:
             progress_callback(0, file_size)
 
         try:
-            with open(file_path, "rb") as f:
-                # Wrap file object to track upload progress
-                if progress_callback:
-                    file_wrapper: Any = _ProgressFileWrapper(
-                        f, file_size, progress_callback
-                    )
-                else:
-                    file_wrapper = f
-
-                # Use multipart form data upload
-                files = {"file": (file_name, file_wrapper, mime_type)}
+            with open(file_path, "rb") as file_obj:
+                upload_file: Any = (
+                    _ProgressFileWrapper(file_obj, file_size, progress_callback)
+                    if progress_callback
+                    else file_obj
+                )
                 data: dict[str, Any] = {
                     "relativePath": full_relative_path,
                     "workspaceId": str(workspace_id),
                 }
                 if parent_id is not None:
                     data["parentId"] = str(parent_id)
-
-                client = self._get_client()
-                response = client.post(
-                    f"{self.api_url}/uploads",
-                    files=files,
+                if last_modified is not None:
+                    data["lastModified"] = str(last_modified)
+                if file_hash is not None:
+                    data["fileHash"] = file_hash
+                result = self._request(
+                    "POST",
+                    "/uploads",
+                    files={"file": (file_name, upload_file, mime_type)},
                     data=data,
-                    headers={"Authorization": f"Bearer {self.api_key}"},
                     timeout=self.s3_timeout,
                 )
-
-            # Report completion (in case final read didn't reach exactly file_size)
             if progress_callback:
                 progress_callback(file_size, file_size)
-
-            # Check response
-            if response.status_code == 401:
-                raise DrimeAuthenticationError("Invalid API key")
-            elif response.status_code >= 400:
-                try:
-                    error_data = response.json()
-                    message = error_data.get("message", str(error_data))
-                except Exception:
-                    message = response.text
-                raise DrimeUploadError(f"Upload failed: {message}")
-
-            result: dict[str, Any] = response.json()
             return result
-
-        except (DrimeAuthenticationError, DrimeUploadError):
+        except DrimeAPIError:
             raise
-        except Exception as e:
-            raise DrimeUploadError(f"Simple upload failed: {e}") from e
+        except Exception as error:
+            raise DrimeUploadError(f"Simple upload failed: {error}") from error
 
     def _persist_multipart_session(
         self, state_path: Path, state: dict[str, Any], key: str, upload_id: str
@@ -1043,6 +1495,9 @@ class DrimeClient(SharingMixin):
         parent_id: int | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         progress_callback: Callable[[int, int], None] | None = None,
+        last_modified: int | None = None,
+        file_hash: str | None = None,
+        preserve_mtime: bool = True,
     ) -> Any:
         """Upload a large file with persistent multipart resume support.
 
@@ -1058,6 +1513,9 @@ class DrimeClient(SharingMixin):
             chunk_size: Size of each part in bytes.
             progress_callback: Optional callback receiving uploaded and total bytes.
 
+            last_modified: Optional source modification time in epoch milliseconds.
+            file_hash: Optional hexadecimal SHA-256 digest.
+            preserve_mtime: Include the source modification time when not overridden.
         Returns:
             Upload response data.
 
@@ -1072,6 +1530,9 @@ class DrimeClient(SharingMixin):
             raise DrimeUploadError("Multipart chunk size must be positive")
 
         file_stat = file_path.stat()
+        last_modified, file_hash = _resolve_upload_metadata(
+            file_path, last_modified, file_hash, preserve_mtime
+        )
         file_size = file_stat.st_size
         if file_size == 0:
             raise DrimeUploadError("Cannot multipart upload an empty file")
@@ -1086,6 +1547,8 @@ class DrimeClient(SharingMixin):
             "filePath": str(file_path.resolve()),
             "fileSize": file_size,
             "fileMtimeNs": file_stat.st_mtime_ns,
+            "lastModified": last_modified,
+            "fileHash": file_hash,
             "relativePath": normalized_relative_path,
             "workspaceId": workspace_id,
             "parentId": parent_id,
@@ -1255,6 +1718,7 @@ class DrimeClient(SharingMixin):
                 "relativePath": normalized_relative_path,
                 "workspaceId": workspace_id,
             }
+            entry_data.update(_upload_entry_metadata(last_modified, file_hash))
             if parent_id is not None:
                 entry_data["parentId"] = parent_id
 
@@ -1275,6 +1739,9 @@ class DrimeClient(SharingMixin):
         workspace_id: int = 0,
         parent_id: int | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
+        last_modified: int | None = None,
+        file_hash: str | None = None,
+        preserve_mtime: bool = True,
     ) -> Any:
         """Upload a file using presigned S3 URL.
 
@@ -1293,6 +1760,9 @@ class DrimeClient(SharingMixin):
             parent_id: Optional parent folder ID
             progress_callback: Optional callback function(bytes_uploaded,
                 total_bytes) for tracking upload progress
+            last_modified: Optional source modification time in epoch milliseconds.
+            file_hash: Optional hexadecimal SHA-256 digest.
+            preserve_mtime: Include the source modification time when not overridden.
 
         Returns:
             Upload response data with 'status' and 'fileEntry' keys
@@ -1305,6 +1775,9 @@ class DrimeClient(SharingMixin):
             raise DrimeFileNotFoundError(str(file_path))
 
         file_size = file_path.stat().st_size
+        last_modified, file_hash = _resolve_upload_metadata(
+            file_path, last_modified, file_hash, preserve_mtime
+        )
         mime_type = self._detect_mime_type(file_path)
         extension = file_path.suffix.lstrip(".") if file_path.suffix else ""
 
@@ -1371,6 +1844,7 @@ class DrimeClient(SharingMixin):
             "relativePath": relative_path or "",
             "workspaceId": workspace_id,
         }
+        entry_payload.update(_upload_entry_metadata(last_modified, file_hash))
         if parent_id is not None:
             entry_payload["parentId"] = parent_id
 
@@ -1424,10 +1898,14 @@ class DrimeClient(SharingMixin):
         message_callback: Callable[[str], None] | None = None,
         verify_upload: bool = True,
         max_upload_retries: int = 3,
+        last_modified: int | None = None,
+        file_hash: str | None = None,
+        preserve_mtime: bool = True,
+        calculate_sha256: bool = False,
     ) -> Any:
         """Upload a file to Drime Cloud.
 
-        Automatically chooses between presigned URL upload and multipart upload
+        Automatically chooses between direct form upload and multipart upload
         based on file size. After upload, verifies that the file size and users
         fields are correctly set.
 
@@ -1452,9 +1930,9 @@ class DrimeClient(SharingMixin):
                 - "folder1/file.txt" - create folder1 under parent_id, upload there
                 - "folder1/folder2/file.txt" - create nested folders, upload there
             workspace_id: ID of the workspace (default: 0 for personal)
-            use_multipart_threshold: File size threshold for using multipart
-                upload (default: 30MB)
-            chunk_size: Size of each chunk for multipart uploads (default: 25MB)
+            use_multipart_threshold: File size threshold for multipart upload
+                (default: 5 MiB)
+            chunk_size: Size of each multipart chunk (default: 5 MiB)
             progress_callback: Optional callback function(bytes_uploaded,
                 total_bytes)
             message_callback: Optional callback function(message) for user
@@ -1463,6 +1941,11 @@ class DrimeClient(SharingMixin):
                 checking size and users fields (default: True)
             max_upload_retries: Maximum number of upload retry attempts if
                 verification fails (default: 3)
+            last_modified: Optional source modification time in epoch milliseconds.
+            file_hash: Optional hexadecimal SHA-256 digest.
+            preserve_mtime: Include source mtime unless an explicit value is provided.
+            calculate_sha256: Calculate and send a digest when file_hash is not
+                provided.
 
         Returns:
             Upload response data with 'status' and 'fileEntry' keys
@@ -1473,6 +1956,11 @@ class DrimeClient(SharingMixin):
             raise DrimeFileNotFoundError(str(file_path))
 
         file_size = file_path.stat().st_size
+        if calculate_sha256 and file_hash is None:
+            file_hash = _calculate_file_sha256(file_path)
+        last_modified, file_hash = _resolve_upload_metadata(
+            file_path, last_modified, file_hash, preserve_mtime
+        )
 
         # Resolve folder path to parent_id using cached manager
         resolved_parent_id = parent_id
@@ -1519,6 +2007,9 @@ class DrimeClient(SharingMixin):
                     parent_id=resolved_parent_id,
                     chunk_size=chunk_size,
                     progress_callback=progress_callback,
+                    last_modified=last_modified,
+                    file_hash=file_hash,
+                    preserve_mtime=preserve_mtime,
                 )
 
             # Use simple form upload for smaller files (more reliable)
@@ -1528,6 +2019,9 @@ class DrimeClient(SharingMixin):
                 workspace_id=workspace_id,
                 parent_id=resolved_parent_id,
                 progress_callback=progress_callback,
+                last_modified=last_modified,
+                file_hash=file_hash,
+                preserve_mtime=preserve_mtime,
             )
 
         # If verification is disabled, just upload and return
@@ -1887,7 +2381,7 @@ class DrimeClient(SharingMixin):
         delete_forever : bool, default=False
             Permanently delete entries instead of moving them to trash.
         workspace_id : int or None, default=None
-            Workspace used for local cache invalidation; not sent to this endpoint.
+            Workspace used for the API request and local cache invalidation.
         empty_trash : bool, default=False
             Permanently delete all trashed entries when ``entry_ids`` is empty.
 
@@ -1901,15 +2395,14 @@ class DrimeClient(SharingMixin):
         DrimeAPIError
             If the API request fails.
         """
-        result = self._request(
-            "POST",
-            "/file-entries/delete",
-            json={
-                "entryIds": entry_ids,
-                "deleteForever": delete_forever,
-                "emptyTrash": empty_trash,
-            },
-        )
+        payload: dict[str, Any] = {
+            "entryIds": entry_ids,
+            "deleteForever": delete_forever,
+            "emptyTrash": empty_trash,
+        }
+        if workspace_id is not None:
+            payload["workspaceId"] = workspace_id
+        result = self._request("POST", "/file-entries/delete", json=payload)
         if entry_ids:
             for entry_id in entry_ids:
                 self.invalidate_folder_by_id(entry_id, workspace_id)
@@ -2395,6 +2888,7 @@ class DrimeClient(SharingMixin):
         output_path: Path | None = None,
         progress_callback: Callable[[int, int], None] | None = None,
         timeout: int = 60,
+        workspace_id: int | None = None,
     ) -> Path:
         """Download a file from Drime Cloud.
 
@@ -2404,6 +2898,7 @@ class DrimeClient(SharingMixin):
             progress_callback: Optional callback function(bytes_downloaded, total_bytes)
             timeout: Request timeout in seconds (default: 60)
 
+            workspace_id: Workspace context for local policy checks.
         Returns:
             Path where the file was saved
 
@@ -2411,6 +2906,10 @@ class DrimeClient(SharingMixin):
             DrimeAPIError: If download fails
         """
         endpoint = f"/file-entries/download/{hash_value}"
+        workspace_id = config.execution_policy.resolve_workspace(workspace_id)
+        self._enforce_local_policy(
+            "GET", endpoint, {"params": {"workspace_id": workspace_id}}
+        )
         url = f"{self.api_url}/{endpoint.lstrip('/')}"
         client = self._get_client()
 
@@ -2471,6 +2970,7 @@ class DrimeClient(SharingMixin):
         hash_value: str,
         max_bytes: int | None = None,
         timeout: int = 60,
+        workspace_id: int | None = None,
     ) -> bytes:
         """Get file content from Drime Cloud without saving to disk.
 
@@ -2479,6 +2979,7 @@ class DrimeClient(SharingMixin):
             max_bytes: Maximum number of bytes to read (None for entire file)
             timeout: Request timeout in seconds (default: 60)
 
+            workspace_id: Workspace context for local policy checks.
         Returns:
             File content as bytes
 
@@ -2486,6 +2987,10 @@ class DrimeClient(SharingMixin):
             DrimeAPIError: If download fails
         """
         endpoint = f"/file-entries/download/{hash_value}"
+        workspace_id = config.execution_policy.resolve_workspace(workspace_id)
+        self._enforce_local_policy(
+            "GET", endpoint, {"params": {"workspace_id": workspace_id}}
+        )
         url = f"{self.api_url}/{endpoint.lstrip('/')}"
         client = self._get_client()
 
@@ -2876,6 +3381,11 @@ class DrimeClient(SharingMixin):
         # Vault files use workspaceId=null and encrypted=true
         endpoint = (
             f"/file-entries/download/{hash_value}?workspaceId=null&encrypted=true"
+        )
+        self._enforce_local_policy(
+            "GET",
+            f"/vault/file-entries/download/{hash_value}",
+            {"params": {"workspaceId": config.execution_policy.workspace_id}},
         )
         url = f"{self.api_url}/{endpoint.lstrip('/')}"
         client = self._get_client()
@@ -3479,12 +3989,15 @@ class DrimeClient(SharingMixin):
     def get_folder_info(
         self,
         folder_id: int,
+        workspace_id: int = 0,
     ) -> dict[str, Any]:
         """Get folder information including name and metadata.
 
         Args:
             folder_id: ID of the folder
 
+            workspace_id: Workspace containing the folder, defaulting to
+                personal storage.
         Returns:
             Folder entry dictionary with name and metadata
 
@@ -3504,7 +4017,7 @@ class DrimeClient(SharingMixin):
         # Get the folder using its hash with folder_id parameter
         # This returns the folder info in the 'folder' field of the response
         folder_hash = calculate_drime_hash(folder_id)
-        result = self.get_file_entries(folder_id=folder_hash)
+        result = self.get_file_entries(folder_id=folder_hash, workspace_id=workspace_id)
 
         if not result:
             raise DrimeNotFoundError(f"Folder with ID {folder_id} not found")

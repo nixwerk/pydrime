@@ -11,8 +11,10 @@ from pydrime.exceptions import (
     DrimeAuthenticationError,
     DrimeNetworkError,
     DrimeNotFoundError,
+    DrimeOAuthError,
     DrimePermissionError,
     DrimeRateLimitError,
+    DrimeValidationError,
 )
 
 
@@ -277,7 +279,9 @@ class TestRetryMechanism:
 
         client = DrimeClient(api_key="test_key", max_retries=3)
 
-        with pytest.raises(DrimeAuthenticationError, match="Invalid API key"):
+        with pytest.raises(
+            DrimeAuthenticationError, match="Invalid or revoked access token"
+        ):
             client._request("GET", "/test")
 
         # Should not retry auth errors
@@ -384,7 +388,7 @@ class TestRetryMechanism:
 
         client = DrimeClient(api_key="test_key", max_retries=3)
 
-        with pytest.raises(DrimeAPIError, match="API request failed with status 400"):
+        with pytest.raises(DrimeAPIError, match="Bad request"):
             client._request("GET", "/test")
 
         # Should not retry 4xx errors (except 429)
@@ -440,3 +444,105 @@ class TestRetryMechanism:
 
         # Verify the exception message is preserved
         assert "Network error" in str(exc_info.value)
+
+
+class TestStructuredErrorsAndMultipartTransport:
+    """Test structured Drime errors and shared upload transport."""
+
+    def test_missing_scope_error_preserves_server_message(self):
+        client = DrimeClient(api_key="test_key")
+        response = httpx.Response(
+            403,
+            json={"message": "This API key is missing the required scope: files.write"},
+            request=httpx.Request("POST", "https://api.drime.cloud/uploads"),
+        )
+        error_response = httpx.HTTPStatusError(
+            "Forbidden", request=response.request, response=response
+        )
+
+        error, should_retry = client._handle_http_error(error_response, attempt=0)
+
+        assert isinstance(error, DrimePermissionError)
+        assert str(error) == "This API key is missing the required scope: files.write"
+        assert error.required_scope == "files.write"
+        assert error.details == {
+            "message": "This API key is missing the required scope: files.write"
+        }
+        assert error.status_code == 403
+        assert not should_retry
+
+    def test_validation_error_exposes_field_errors(self):
+        client = DrimeClient(api_key="test_key")
+        response = httpx.Response(
+            422,
+            json={
+                "message": "The file is invalid",
+                "errors": {"name": ["required"], "size": "too large"},
+            },
+            request=httpx.Request("POST", "https://api.drime.cloud/uploads"),
+        )
+        error_response = httpx.HTTPStatusError(
+            "Unprocessable Entity", request=response.request, response=response
+        )
+
+        error, should_retry = client._handle_http_error(error_response, attempt=0)
+
+        assert isinstance(error, DrimeValidationError)
+        assert error.field_errors == {
+            "name": ["required"],
+            "size": ["too large"],
+        }
+        assert not should_retry
+
+    def test_oauth_error_exposes_protocol_fields(self):
+        client = DrimeClient(api_key="test_key")
+        response = httpx.Response(
+            400,
+            json={
+                "error": "invalid_grant",
+                "error_description": "Authorization must be repeated",
+            },
+            request=httpx.Request("POST", "https://api.drime.cloud/oauth/token"),
+        )
+        error_response = httpx.HTTPStatusError(
+            "Bad Request", request=response.request, response=response
+        )
+
+        error, should_retry = client._handle_http_error(error_response, attempt=0)
+
+        assert isinstance(error, DrimeOAuthError)
+        assert error.oauth_error == "invalid_grant"
+        assert error.oauth_description == "Authorization must be repeated"
+        assert not should_retry
+
+    @patch("time.sleep", return_value=None)
+    @patch("pydrime.api.httpx.Client.request")
+    def test_direct_upload_retries_and_rewinds_file(
+        self, mock_request, _mock_sleep, tmp_path
+    ):
+        file_path = tmp_path / "payload.bin"
+        file_path.write_bytes(b"retryable payload")
+        request = httpx.Request("POST", "https://api.drime.cloud/uploads")
+        responses = [
+            httpx.Response(
+                429,
+                json={"message": "Slow down"},
+                headers={"Retry-After": "0"},
+                request=request,
+            ),
+            httpx.Response(201, json={"status": "success"}, request=request),
+        ]
+        request_bodies = []
+
+        def side_effect(*_args, **kwargs):
+            request_bodies.append(kwargs["files"]["file"][1].read())
+            return responses.pop(0)
+
+        mock_request.side_effect = side_effect
+        client = DrimeClient(api_key="test_key", max_retries=1)
+
+        result = client.upload_file_simple(file_path)
+
+        assert result == {"status": "success"}
+        assert request_bodies == [b"retryable payload", b"retryable payload"]
+        assert mock_request.call_count == 2

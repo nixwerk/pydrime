@@ -10,7 +10,8 @@ import click
 from ..config import config
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
-from .api_command_helpers import require_api_client, resolve_workspace_id
+from ..policy import get_root_folder_id
+from .api_command_helpers import prompt_secret, require_api_client, resolve_workspace_id
 
 
 def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
@@ -53,7 +54,10 @@ def _resolve_entry_id(client: Any, identifier: str, workspace_id: int) -> int:
     except ValueError:
         return client.resolve_entry_identifier(
             identifier=identifier,
-            parent_id=config.get_current_folder(),
+            parent_id=(
+                config.get_current_folder()
+                or get_root_folder_id(config.execution_policy)
+            ),
             workspace_id=workspace_id,
         )
 
@@ -268,9 +272,7 @@ def extract(
     try:
         client = require_api_client(ctx, out)
         archive_password = (
-            click.prompt("Archive password", hide_input=True, err=True)
-            if password
-            else None
+            prompt_secret(ctx, out, "Archive password", err=True) if password else None
         )
         workspace_id = resolve_workspace_id(workspace)
         result = client.extract_archive(

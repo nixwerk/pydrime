@@ -319,9 +319,12 @@ def sync(
             workspace_from_json = pair_data.get("storage")
             try:
                 resolved_workspace_id = resolve_workspace_identifier(
-                    client, workspace_from_json, default_ws
+                    client,
+                    workspace_from_json,
+                    default_ws,
+                    policy=config.execution_policy,
                 )
-            except ValueError as e:
+            except (DrimeAPIError, ValueError) as e:
                 out.error(f"Sync pair at index {i}: {e}")
                 ctx.exit(1)
                 return  # For type checker
@@ -374,12 +377,10 @@ def sync(
                     client, workspace_id=config_pair.storage_id
                 )
 
-                # Use SIZE_ONLY comparison mode to avoid expensive MD5 computation
-                # and unreliable mtime comparison
-                # (Drime doesn't preserve original mtimes)
+                # Compare content hashes when available, then use preserved mtimes.
                 sync_config = SyncConfig(
                     ignore_file_name=".pydrignore",
-                    comparison_mode=ComparisonMode.SIZE_ONLY,
+                    comparison_mode=ComparisonMode.HASH_THEN_MTIME,
                 )
 
                 # Create sync engine
@@ -566,11 +567,10 @@ def sync(
         # Create sync engine with client adapter
         client_adapter = _DrimeClientAdapter(client, workspace_id=pair.storage_id)
 
-        # Use SIZE_ONLY comparison mode to avoid expensive MD5 computation
-        # and unreliable mtime comparison (Drime doesn't preserve original mtimes)
+        # Compare content hashes when available, then use preserved mtimes.
         sync_config = SyncConfig(
             ignore_file_name=".pydrignore",
-            comparison_mode=ComparisonMode.SIZE_ONLY,
+            comparison_mode=ComparisonMode.HASH_THEN_MTIME,
         )
 
         engine = SyncEngine(

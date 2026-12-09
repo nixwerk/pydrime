@@ -36,6 +36,8 @@ Or catch specific exceptions for fine-grained error handling:
         print(f"Other API error: {e}")
 """
 
+from typing import Any
+
 
 class DrimeAPIError(Exception):
     """Base exception for all Drime API errors.
@@ -45,18 +47,33 @@ class DrimeAPIError(Exception):
     that need to classify remote failures.
     """
 
+    code = "api_error"
+
     def __init__(
         self,
         message: str = "",
         *,
         status_code: int | None = None,
         response_body: str | None = None,
+        details: dict[str, Any] | None = None,
         retry_after: float | None = None,
+        retryable: bool = False,
+        required_scope: str | None = None,
+        field_errors: dict[str, list[str]] | None = None,
+        oauth_error: str | None = None,
+        oauth_description: str | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.response_body = response_body
+        self.details = details
         self.retry_after = retry_after
+        self.retryable = retryable
+        self.required_scope = required_scope
+        self.field_errors = field_errors
+        self.oauth_error = oauth_error
+        self.oauth_description = oauth_description
+        self.code = type(self).code
 
 
 class DrimeConfigError(DrimeAPIError):
@@ -89,6 +106,30 @@ class DrimePermissionError(DrimeAPIError):
     """
 
     pass
+
+
+class DrimeValidationError(DrimeAPIError):
+    """Exception raised when request fields fail server validation."""
+
+    code = "validation_failed"
+
+
+class DrimeOAuthError(DrimeAPIError):
+    """Exception raised for OAuth protocol errors returned by Drime."""
+
+    code = "oauth_error"
+
+
+class DrimePolicyError(DrimeAPIError):
+    """Exception raised when a local execution policy denies an operation."""
+
+    code = "policy_denied"
+
+
+class DrimeInteractionRequiredError(DrimeAPIError):
+    """Exception raised when a command needs user input in machine mode."""
+
+    code = "interaction_required"
 
 
 class DrimeNotFoundError(DrimeAPIError):

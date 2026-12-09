@@ -9,7 +9,9 @@ from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
 from ..models import FileEntriesResult, FileEntry
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..utils import glob_match, is_glob_pattern
+from .api_command_helpers import resolve_workspace_id
 
 
 @click.command()
@@ -85,8 +87,11 @@ def ls(  # noqa: C901
         client = DrimeClient(api_key=api_key)
 
         # Use default workspace if none specified
-        if workspace is None:
-            workspace = config.get_default_workspace() or 0
+        workspace = (
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
+        )
 
         # Display workspace and current directory info
         if not out.quiet and not out.json_output:
@@ -96,8 +101,12 @@ def ls(  # noqa: C901
             )
 
             workspace_display, _ = format_workspace_display(client, workspace)
-            current_folder_id = config.get_current_folder()
-            folder_display, _ = get_folder_display_name(client, current_folder_id)
+            current_folder_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
+            folder_display, _ = get_folder_display_name(
+                client, current_folder_id, workspace
+            )
             out.info(f"Workspace: {workspace_display} | Directory: {folder_display}")
 
         # Check if parent_identifier is a glob pattern
@@ -111,7 +120,9 @@ def ls(  # noqa: C901
         parent_id = None
         if parent_identifier is not None:
             # Resolve identifier (ID or name) to folder ID
-            current_folder = config.get_current_folder()
+            current_folder = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
             parent_id = client.resolve_folder_identifier(
                 identifier=parent_identifier,
                 parent_id=current_folder,
@@ -119,14 +130,22 @@ def ls(  # noqa: C901
             )
             if not out.quiet and not parent_identifier.isdigit():
                 out.info(f"Resolved '{parent_identifier}' to folder ID: {parent_id}")
+        elif query and get_root_folder_id(config.execution_policy) is not None:
+            parent_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
         elif not any(
             [deleted, starred, recent, shared, folder_hash, query, glob_pattern]
         ):
             # If no parent_identifier specified, use current working directory
-            parent_id = config.get_current_folder()
+            parent_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
         elif glob_pattern:
             # Use current folder for glob pattern filtering
-            parent_id = config.get_current_folder()
+            parent_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
 
         # Build parameters for API call
         params: dict[str, Any] = {
@@ -174,7 +193,9 @@ def ls(  # noqa: C901
             while folders_to_process:
                 folder = folders_to_process.pop(0)
                 try:
-                    sub_result = client.get_file_entries(parent_ids=[folder.id])
+                    sub_result = client.get_file_entries(
+                        parent_ids=[folder.id], workspace_id=workspace
+                    )
                     sub_entries = FileEntriesResult.from_api_response(sub_result)
                     all_entries.extend(sub_entries.entries)
                     # Add subfolders to the list to process
@@ -303,8 +324,11 @@ def du(
         client = DrimeClient(api_key=api_key)
 
         # Use default workspace if none specified
-        if workspace is None:
-            workspace = config.get_default_workspace() or 0
+        workspace = (
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
+        )
 
         # Display workspace and current directory info
         if not out.quiet and not out.json_output:
@@ -314,15 +338,21 @@ def du(
             )
 
             workspace_display, _ = format_workspace_display(client, workspace)
-            current_folder_id = config.get_current_folder()
-            folder_display, _ = get_folder_display_name(client, current_folder_id)
+            current_folder_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
+            folder_display, _ = get_folder_display_name(
+                client, current_folder_id, workspace
+            )
             out.info(f"Workspace: {workspace_display} | Directory: {folder_display}")
 
         # Resolve parent_identifier to parent_id
         parent_id = None
         if parent_identifier is not None:
             # Resolve identifier (ID or name) to folder ID
-            current_folder = config.get_current_folder()
+            current_folder = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
             parent_id = client.resolve_folder_identifier(
                 identifier=parent_identifier,
                 parent_id=current_folder,
@@ -332,7 +362,9 @@ def du(
                 out.info(f"Resolved '{parent_identifier}' to folder ID: {parent_id}")
         elif not any([deleted, starred, recent, shared, page, query]):
             # If no parent_identifier specified, use current working directory
-            parent_id = config.get_current_folder()
+            parent_id = config.get_current_folder() or get_root_folder_id(
+                config.execution_policy
+            )
 
         # Build parameters for API call
         params: dict[str, Any] = {

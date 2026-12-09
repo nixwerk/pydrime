@@ -139,7 +139,7 @@ class TestGetFolderDisplayName:
 
         assert display == "/Documents (ID: 123)"
         assert name == "Documents"
-        mock_client.get_folder_info.assert_called_once_with(123)
+        mock_client.get_folder_info.assert_called_once_with(123, workspace_id=0)
 
     def test_folder_without_name(self):
         """Test formatting folder when name cannot be retrieved."""

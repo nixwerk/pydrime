@@ -44,6 +44,7 @@ def make_entry() -> FileEntry:
         parent_id=None,
         created_at="2026-01-01T00:00:00Z",
         updated_at="2026-01-02T00:00:00Z",
+        client_last_modified=1767398400000,
         type="file",
         extension="txt",
         hash="opaque-download-address",
@@ -61,8 +62,9 @@ def test_drime_adapter_satisfies_syncengine_04_protocols() -> None:
     assert isinstance(adapter, StorageClientProtocol)
     assert isinstance(adapter, StorageCapabilitiesProvider)
     assert isinstance(manager, FileEntriesManagerProtocol)
-    assert adapter.capabilities.content_hash is False
-    assert adapter.capabilities.modification_time is False
+    assert adapter.capabilities.content_hash is True
+    assert adapter.capabilities.content_hash_algorithm == "sha256"
+    assert adapter.capabilities.modification_time is True
     assert adapter.capabilities.stable_entry_id is True
     assert adapter.capabilities.move is True
 
@@ -78,6 +80,8 @@ def test_drime_file_entry_separates_content_hash_and_download_id() -> None:
     assert entry.hash == "sha256-content-hash"
     assert entry.download_id == "opaque-download-address"
 
+    assert entry.updated_at == "2026-01-03T00:00:00+00:00"
+
 
 def test_drime_download_accepts_download_id_keyword(tmp_path: Path) -> None:
     client = MagicMock(spec=DrimeClient)
@@ -90,6 +94,7 @@ def test_drime_download_accepts_download_id_keyword(tmp_path: Path) -> None:
         hash_value="opaque-address",
         output_path=destination,
         progress_callback=None,
+        workspace_id=0,
     )
 
 

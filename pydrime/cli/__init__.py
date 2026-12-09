@@ -1,11 +1,13 @@
 """PyDrime CLI - Modular command-line interface for Drime Cloud."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
 from ..config import config
+from ..policy import get_root_folder_id
 from ..logging import setup_logging
+from ..exceptions import DrimeAPIError
 from ..models import SchemaValidationWarning
 from ..output import OutputFormatter
 
@@ -40,10 +42,31 @@ from .utility_commands import cd, find_duplicates, status, usage, validate
 from .vault_commands import vault
 from .workspace_commands import folders, workspace
 from .workspace_api_commands import notifications, whoami
+from .security_commands import auth, capabilities, profile
 
 
 @click.group()
-@click.option("--api-key", "-k", envvar="DRIME_API_KEY", help="Drime Cloud API key")
+@click.option(
+    "--token",
+    "--api-key",
+    "-k",
+    "api_key",
+    envvar=["DRIME_API_TOKEN", "DRIME_API_KEY"],
+    help="Personal access token (legacy --api-key alias supported)",
+)
+@click.option(
+    "--profile",
+    "profile_name",
+    envvar="PYDRIME_PROFILE",
+    help="Named execution profile",
+)
+@click.option(
+    "--load-dotenv",
+    "dotenv_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Explicitly load credentials from a dotenv file (unlocked profiles only)",
+)
 @click.option("--quiet", "-q", is_flag=True, help="Suppress non-essential output")
 @click.option("--json", is_flag=True, help="Output in JSON format")
 @click.option(
@@ -67,28 +90,48 @@ from .workspace_api_commands import notifications, whoami
 @click.pass_context
 def main(
     ctx: Any,
-    api_key: Optional[str],
+    api_key: str | None,
+    profile_name: str | None,
+    dotenv_path: str | None,
     quiet: bool,
     json: bool,
     validate_schema: bool,
-    log_level: Optional[str],
-    log_file: Optional[str],
+    log_level: str | None,
+    log_file: str | None,
 ) -> None:
-    """PyDrime - Upload & Download files and directories to Drime Cloud."""
-    # Store settings in context for subcommands to access
+    """PyDrime - Upload and download files with profile-aware local policy."""
     ctx.ensure_object(dict)
-    ctx.obj["api_key"] = api_key
-    ctx.obj["out"] = OutputFormatter(json_output=json, quiet=quiet)
+    out = OutputFormatter(json_output=json, quiet=quiet)
+    out.add_secret(api_key)
+    ctx.obj["out"] = out
+    try:
+        config.activate_profile(
+            profile_name=profile_name,
+            token_override=api_key,
+            dotenv_path=dotenv_path,
+        )
+    except DrimeAPIError as exc:
+        out.error(exc)
+        ctx.exit(1)
+
+    out.add_secret(config.token)
+    out.set_context(
+        profile=config.profile_name,
+        workspace_id=config.get_default_workspace(),
+        root_folder_id=get_root_folder_id(config.execution_policy),
+    )
+    ctx.obj["api_key"] = config.token
+    ctx.obj["profile"] = config.profile_name
+    ctx.obj["policy"] = config.execution_policy
+    ctx.obj["execution_context"] = config.execution_context
+    ctx.obj["config"] = config
     ctx.obj["validate_schema"] = validate_schema
     ctx.obj["log_level"] = log_level
 
-    # Configure logging based on log-level and log-file flags
     setup_logging(log_level=log_level, log_file=log_file)
-
-    # Enable schema validation if flag is set
     if validate_schema:
         SchemaValidationWarning.enable()
-        SchemaValidationWarning.clear_warnings()  # Clear any previous warnings
+        SchemaValidationWarning.clear_warnings()
 
 
 # Register commands
@@ -96,6 +139,9 @@ def main(
 main.add_command(init)
 main.add_command(status)
 main.add_command(usage)
+main.add_command(capabilities)
+main.add_command(profile)
+main.add_command(auth)
 
 # Navigation commands
 main.add_command(cd)

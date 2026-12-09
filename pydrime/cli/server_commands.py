@@ -7,8 +7,9 @@ import click
 
 from ..api import DrimeClient
 from ..auth import require_api_key
-from ..config import config
+from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
+from .api_command_helpers import resolve_workspace_id
 from .helpers import _load_htpasswd_for_server
 
 
@@ -145,8 +146,11 @@ def restic(
     api_key = require_api_key(ctx, out)
 
     # Use workspace from pydrime config if not specified
-    if workspace is None:
-        workspace = config.get_default_workspace() or 0
+    try:
+        workspace = resolve_workspace_id(workspace)
+    except DrimeAPIError as exc:
+        out.error(str(exc))
+        ctx.exit(1)
 
     # Initialize Drime client
     client = DrimeClient(api_key=api_key)
@@ -382,8 +386,11 @@ def s3(
     api_key = require_api_key(ctx, out)
 
     # Use workspace from pydrime config if not specified
-    if workspace is None:
-        workspace = config.get_default_workspace() or 0
+    try:
+        workspace = resolve_workspace_id(workspace)
+    except DrimeAPIError as exc:
+        out.error(str(exc))
+        ctx.exit(1)
 
     # Initialize Drime client
     client = DrimeClient(api_key=api_key)
@@ -625,8 +632,11 @@ def webdav(
     api_key = require_api_key(ctx, out)
 
     # Use workspace from pydrime config if not specified
-    if workspace is None:
-        workspace = config.get_default_workspace() or 0
+    try:
+        workspace = resolve_workspace_id(workspace)
+    except DrimeAPIError as exc:
+        out.error(str(exc))
+        ctx.exit(1)
 
     # Initialize Drime client
     client = DrimeClient(api_key=api_key)

@@ -8,6 +8,7 @@ from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..utils import parse_iso_timestamp
 
 
@@ -41,7 +42,9 @@ def stat(ctx: Any, identifier: str) -> None:
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         # Resolve identifier to hash (supports paths, names, IDs, hashes)
@@ -55,7 +58,9 @@ def stat(ctx: Any, identifier: str) -> None:
             return  # For type checker
 
         # Get the entry details
-        entry = get_entry_from_hash(client, hash_value, identifier, out)
+        entry = get_entry_from_hash(
+            client, hash_value, identifier, out, workspace_id=workspace
+        )
 
         if not entry:
             ctx.exit(1)
@@ -186,7 +191,10 @@ def pwd(ctx: Any, id_only: bool) -> None:
     out: OutputFormatter = ctx.obj["out"]
 
     current_folder = config.get_current_folder()
-    default_workspace = config.get_default_workspace()
+    root_folder_id = get_root_folder_id(config.execution_policy)
+    if current_folder is None:
+        current_folder = root_folder_id
+    default_workspace = config.get_default_workspace() or 0
     folder_name = None
     workspace_name = None
 
@@ -204,8 +212,10 @@ def pwd(ctx: Any, id_only: bool) -> None:
             client = DrimeClient(api_key=api_key)
 
             # Get folder name if we have a current folder
-            if current_folder is not None:
-                folder_info = client.get_folder_info(current_folder)
+            if current_folder is not None and current_folder != root_folder_id:
+                folder_info = client.get_folder_info(
+                    current_folder, workspace_id=default_workspace
+                )
                 folder_name = folder_info["name"]
 
             # Get workspace name
@@ -237,11 +247,12 @@ def pwd(ctx: Any, id_only: bool) -> None:
         # Text format (default) - show folder path with ID
         if current_folder is None:
             out.print("/ (ID: 0)")
+        elif current_folder == root_folder_id:
+            out.print(f"/ (ID: {current_folder})")
+        elif folder_name:
+            out.print(f"/{folder_name} (ID: {current_folder})")
         else:
-            if folder_name:
-                out.print(f"/{folder_name} (ID: {current_folder})")
-            else:
-                out.print(f"/{current_folder} (ID: {current_folder})")
+            out.print(f"/{current_folder} (ID: {current_folder})")
 
         # Show workspace information
         if workspace_name:

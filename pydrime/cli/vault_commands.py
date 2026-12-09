@@ -10,7 +10,7 @@ import click
 
 from ..api import DrimeClient
 from ..config import config
-from ..exceptions import DrimeAPIError
+from ..exceptions import DrimeAPIError, DrimeInteractionRequiredError
 from ..output import OutputFormatter
 from ..utils import (
     calculate_drime_hash,
@@ -25,6 +25,7 @@ from ..vault_crypto import (
     encrypt_filename,
     unlock_vault,
 )
+from .api_command_helpers import prompt_secret
 from .vault_sync_command import vault_sync
 
 try:
@@ -105,7 +106,13 @@ def vault_unlock(ctx: Any) -> None:
             return
 
         # Prompt for password
-        password = click.prompt("Vault password", hide_input=True, err=True)
+        password = prompt_secret(
+            ctx,
+            out,
+            "Vault password",
+            environment_variable=VAULT_PASSWORD_ENV_VAR,
+            err=True,
+        )
 
         # Verify the password
         try:
@@ -398,7 +405,12 @@ def vault_ls(
             if not password:
                 password = get_vault_password_from_env()
             if not password:
-                password = click.prompt("Vault password", hide_input=True)
+                password = prompt_secret(
+                    ctx,
+                    out,
+                    "Vault password",
+                    environment_variable=VAULT_PASSWORD_ENV_VAR,
+                )
 
             # Verify password and get vault key
             # Type assertions - we already checked these are not None above
@@ -561,7 +573,12 @@ def vault_download(
         if not password:
             password = get_vault_password_from_env()
         if not password:
-            password = click.prompt("Vault password", hide_input=True)
+            password = prompt_secret(
+                ctx,
+                out,
+                "Vault password",
+                environment_variable=VAULT_PASSWORD_ENV_VAR,
+            )
 
         # Unlock the vault (verify password)
         if not out.quiet:
@@ -983,7 +1000,12 @@ def vault_upload(
         if not password:
             password = get_vault_password_from_env()
         if not password:
-            password = click.prompt("Vault password", hide_input=True)
+            password = prompt_secret(
+                ctx,
+                out,
+                "Vault password",
+                environment_variable=VAULT_PASSWORD_ENV_VAR,
+            )
 
         # Unlock the vault (verify password)
         if not out.quiet:
@@ -1337,6 +1359,14 @@ def vault_rm(
         display_name = entry_name or file_identifier
         type_str = f" ({entry_type})" if entry_type else ""
 
+        if not yes and out.json_output:
+            out.error(
+                DrimeInteractionRequiredError(
+                    "Use --yes to confirm this destructive operation.",
+                    details={"required_option": "--yes"},
+                )
+            )
+            ctx.exit(1)
         if not yes:
             confirm = click.confirm(
                 f"Are you sure you want to {action} '{display_name}'{type_str}?"

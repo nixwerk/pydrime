@@ -1,5 +1,6 @@
 """Unit tests for output formatting."""
 
+import json
 from unittest.mock import patch
 
 from pydrime.output import OutputFormatter
@@ -269,3 +270,38 @@ class TestOutputFormatter:
         with patch.object(out, "_output_text_columns") as mock_columns:
             out._output_text_simple([])
             mock_columns.assert_called_once_with([])
+
+    def test_json_output_emits_one_redacted_document(self, capsys):
+        out = OutputFormatter(json_output=True)
+        out.add_secret("test-token")
+        out.set_context(workspace_id=7)
+        out.warning("continued with a warning")
+        out.output_json({"token": "test-token"})
+        out.error("late error")
+
+        captured = capsys.readouterr()
+        payload = json.loads(captured.out)
+        assert captured.err == ""
+        assert payload["schema"] == "pydrime.cli.v1"
+        assert payload["ok"] is True
+        assert payload["context"]["workspace_id"] == 7
+        assert payload["data"]["token"] == "[REDACTED]"
+        assert payload["warnings"] == ["continued with a warning"]
+
+    def test_json_error_has_structured_api_fields(self, capsys):
+        from pydrime.exceptions import DrimePermissionError
+
+        out = OutputFormatter(json_output=True)
+        out.error(
+            DrimePermissionError(
+                "Missing scope",
+                status_code=403,
+                required_scope="files:write",
+            )
+        )
+
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["ok"] is False
+        assert payload["error"]["code"] == "missing_scope"
+        assert payload["error"]["http_status"] == 403
+        assert payload["error"]["required_scope"] == "files:write"

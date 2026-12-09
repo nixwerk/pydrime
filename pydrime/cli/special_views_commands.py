@@ -9,6 +9,7 @@ from ..config import config
 from ..exceptions import DrimeAPIError
 from ..models import FileEntriesResult
 from ..output import OutputFormatter
+from .api_command_helpers import resolve_workspace_id
 
 
 @click.command()
@@ -61,8 +62,11 @@ def recent(
         client = DrimeClient(api_key=api_key)
 
         # Use default workspace if none specified
-        if workspace is None:
-            workspace = config.get_default_workspace() or 0
+        workspace = (
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
+        )
 
         # Display workspace info
         if not out.quiet and not out.json_output:
@@ -184,8 +188,11 @@ def trash(
         client = DrimeClient(api_key=api_key)
 
         # Use default workspace if none specified
-        if workspace is None:
-            workspace = config.get_default_workspace() or 0
+        workspace = (
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
+        )
 
         # Display workspace info
         if not out.quiet and not out.json_output:
@@ -307,8 +314,11 @@ def starred(
         client = DrimeClient(api_key=api_key)
 
         # Use default workspace if none specified
-        if workspace is None:
-            workspace = config.get_default_workspace() or 0
+        workspace = (
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
+        )
 
         # Display workspace info
         if not out.quiet and not out.json_output:

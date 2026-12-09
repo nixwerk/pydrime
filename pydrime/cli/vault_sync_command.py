@@ -17,7 +17,8 @@ from ..utils import (
     _validate_multipart_options,
 )
 from ..vault_crypto import VaultPasswordError, unlock_vault
-from .helpers import get_vault_password_from_env
+from .api_command_helpers import prompt_secret
+from .helpers import VAULT_PASSWORD_ENV_VAR, get_vault_password_from_env
 from .sync_compat import parse_sync_pair_literal, sync_result_to_dict
 
 
@@ -240,7 +241,12 @@ def vault_sync(
         if not password:
             password = get_vault_password_from_env()
         if not password:
-            password = click.prompt("Vault password", hide_input=True)
+            password = prompt_secret(
+                ctx,
+                out,
+                "Vault password",
+                environment_variable=VAULT_PASSWORD_ENV_VAR,
+            )
 
         # Unlock the vault (verify password)
         if not out.quiet:

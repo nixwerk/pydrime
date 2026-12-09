@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from syncengine.protocols import StorageCapabilities, StorageError
 
 from ..models import FileEntry
-from ..utils import DEFAULT_ADAPTER_MULTIPART_THRESHOLD, DEFAULT_CHUNK_SIZE
+from ..utils import DEFAULT_CHUNK_SIZE, DEFAULT_MULTIPART_THRESHOLD
 from ..vault_crypto import VaultKey, decrypt_file_content, encrypt_filename
 from .adapters import _storage_api_call, _SyncFileEntry
 
@@ -429,7 +429,7 @@ class _VaultClientAdapter:
         relative_path: str,
         storage_id: int = 0,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
-        use_multipart_threshold: int = DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
+        use_multipart_threshold: int = DEFAULT_MULTIPART_THRESHOLD,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> dict[str, Any]:
         """Upload file to vault with encryption.

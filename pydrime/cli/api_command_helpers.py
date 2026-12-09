@@ -7,6 +7,7 @@ import click
 
 from ..api import DrimeClient
 from ..config import config
+from ..exceptions import DrimeInteractionRequiredError
 from ..output import OutputFormatter
 
 
@@ -21,10 +22,30 @@ def require_api_client(ctx: Any, out: OutputFormatter) -> DrimeClient:
 
 
 def resolve_workspace_id(workspace_id: int | None) -> int:
-    """Use the configured workspace when a command has no explicit workspace."""
-    if workspace_id is not None:
-        return workspace_id
-    return config.get_default_workspace() or 0
+    """Resolve a workspace selection through the active profile policy."""
+    if workspace_id is None:
+        workspace_id = config.get_default_workspace()
+    return config.execution_policy.resolve_workspace(workspace_id)
+
+
+def prompt_secret(
+    ctx: Any,
+    out: OutputFormatter,
+    prompt: str,
+    *,
+    environment_variable: str | None = None,
+    err: bool = False,
+) -> str:
+    """Prompt for a secret in human mode, rejecting prompts in JSON mode."""
+    if out.json_output:
+        out.error(
+            DrimeInteractionRequiredError(
+                "A secret prompt is unavailable in JSON mode.",
+                details={"environment_variable": environment_variable},
+            )
+        )
+        ctx.exit(1)
+    return click.prompt(prompt, hide_input=True, err=err)
 
 
 def require_confirmation(
@@ -33,6 +54,14 @@ def require_confirmation(
     """Require explicit confirmation, including ``--yes`` for non-interactive use."""
     if yes:
         return True
+    if out.json_output:
+        out.error(
+            DrimeInteractionRequiredError(
+                f"--yes is required to {action} in JSON mode.",
+                details={"required_option": "--yes"},
+            )
+        )
+        ctx.exit(1)
     if not sys.stdin.isatty():
         out.error(f"--yes is required to {action} in non-interactive mode")
         ctx.exit(1)

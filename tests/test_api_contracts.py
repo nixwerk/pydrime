@@ -185,7 +185,12 @@ def test_delete_file_entries_contract(client: DrimeClient) -> None:
     client._request.assert_called_once_with(
         "POST",
         "/file-entries/delete",
-        json={"entryIds": [], "deleteForever": True, "emptyTrash": True},
+        json={
+            "entryIds": [],
+            "deleteForever": True,
+            "emptyTrash": True,
+            "workspaceId": 37,
+        },
     )
 
 

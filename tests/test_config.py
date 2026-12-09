@@ -80,7 +80,7 @@ class TestConfigMethods:
         """Test get_headers raises error when no API key configured."""
         mock_home.return_value = tmp_path
         config = Config()
-        with pytest.raises(ValueError, match="API key not configured"):
+        with pytest.raises(ValueError, match="Access token not configured"):
             config.get_headers()
 
 
@@ -367,25 +367,24 @@ class TestConfigFileLoading:
     """Tests for config file loading and error handling."""
 
     @patch.dict("os.environ", {}, clear=True)
-    def test_load_dotenv_file_exists(self, tmp_path):
-        """Test loading from .env file in current directory."""
+    @patch.dict("os.environ", {}, clear=True)
+    def test_dotenv_loading_is_explicit(self, tmp_path):
+        """Do not load CWD dotenv automatically; allow an explicit path."""
         import os
 
-        # Create a .env file in current directory
         env_file = tmp_path / ".env"
-        env_file.write_text("DRIME_API_KEY=dotenv_key\n")
-
-        # Change to tmp_path directory
+        env_file.write_text("DRIME_API_TOKEN=dotenv_token\n")
         original_cwd = os.getcwd()
         try:
             os.chdir(tmp_path)
-            config_dir = tmp_path / ".config" / "drime"
-
-            with patch.object(Config, "CONFIG_DIR", config_dir):
-                with patch.object(Config, "CONFIG_FILE", config_dir / "config"):
+            with patch.object(Config, "CONFIG_DIR", tmp_path / "config"):
+                with patch.object(
+                    Config, "CONFIG_FILE", tmp_path / "config" / "config"
+                ):
                     config = Config()
-                    # .env should be loaded and key should be available
-                    assert config.api_key == "dotenv_key"
+                    assert config.token is None
+                    config.activate_profile(dotenv_path=env_file)
+                    assert config.token == "dotenv_token"
         finally:
             os.chdir(original_cwd)
 
@@ -419,7 +418,7 @@ class TestConfigFileLoading:
             with patch.object(Config, "CONFIG_FILE", config_file):
                 config = Config()
                 # Should silently ignore the invalid value
-                assert config.get_default_workspace() is None
+                assert config.get_default_workspace() == 0
 
     @patch.dict("os.environ", {}, clear=True)
     def test_load_config_with_corrupted_file(self, tmp_path):

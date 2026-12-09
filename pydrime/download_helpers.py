@@ -132,28 +132,20 @@ def resolve_identifier_to_hash(
 
 
 def get_entry_from_hash(
-    client: DrimeClient, hash_value: str, identifier: str, out: OutputFormatter
+    client: DrimeClient,
+    hash_value: str,
+    identifier: str,
+    out: OutputFormatter,
+    workspace_id: int = 0,
 ) -> Optional[FileEntry]:
-    """Get entry object from hash value.
-
-    Args:
-        client: Drime API client
-        hash_value: Entry hash value
-        identifier: Original identifier for error messages
-        out: Output formatter
-
-    Returns:
-        FileEntry object or None if not found
-    """
-    # Try searching by query first (works for files)
-    result = client.get_file_entries(query=hash_value)
+    """Get an entry object from its hash in a selected workspace."""
+    result = client.get_file_entries(query=hash_value, workspace_id=workspace_id)
     if result and result.get("data"):
         file_entries = FileEntriesResult.from_api_response(result)
         if not file_entries.is_empty:
             return file_entries.entries[0]
 
-    # Try using folder_id (works for folders)
-    result = client.get_file_entries(folder_id=hash_value)
+    result = client.get_file_entries(folder_id=hash_value, workspace_id=workspace_id)
     if result and result.get("folder"):
         folder_data = result["folder"]
         return FileEntriesResult.from_api_response({"data": [folder_data]}).entries[0]
@@ -197,6 +189,7 @@ def download_file_with_progress(
     show_progress: bool,
     no_progress: bool,
     out: OutputFormatter,
+    workspace_id: int | None = None,
 ) -> Path:
     """Download a file with optional progress display.
 
@@ -235,7 +228,10 @@ def download_file_with_progress(
                 progress.update(task, completed=bytes_downloaded, total=total_bytes)
 
             saved_path = client.download_file(
-                hash_value, output_path, progress_callback=progress_callback
+                hash_value,
+                output_path,
+                progress_callback=progress_callback,
+                workspace_id=workspace_id,
             )
             # Don't print "Downloaded:" message when using progress bar
             # as it breaks the terminal output
@@ -243,7 +239,9 @@ def download_file_with_progress(
     else:
         if not no_progress:
             out.progress_message(f"Downloading {entry_name}...")
-        saved_path = client.download_file(hash_value, output_path)
+        saved_path = client.download_file(
+            hash_value, output_path, workspace_id=workspace_id
+        )
         if not out.quiet:
             out.success(f"Downloaded: {saved_path}")
         return saved_path
@@ -259,6 +257,7 @@ def download_folder_recursive(
     on_duplicate: str,
     no_progress: bool,
     entry_obj: Optional[FileEntry] = None,
+    workspace_id: int | None = None,
 ) -> None:
     """Download folder and its contents recursively.
 
@@ -286,7 +285,9 @@ def download_folder_recursive(
         out.info(f"Downloading folder: {entry.name}")
 
     try:
-        folder_result = client.get_file_entries(parent_ids=[entry.id])
+        folder_result = client.get_file_entries(
+            parent_ids=[entry.id], workspace_id=workspace_id
+        )
         folder_entries = FileEntriesResult.from_api_response(folder_result)
 
         for sub_entry in folder_entries.entries:
@@ -303,6 +304,7 @@ def download_folder_recursive(
                     on_duplicate,
                     no_progress,
                     entry_obj=sub_entry,
+                    workspace_id=workspace_id,
                 )
             else:
                 # Download file
@@ -317,6 +319,7 @@ def download_folder_recursive(
                     on_duplicate,
                     no_progress,
                     show_progress=True,
+                    workspace_id=workspace_id,
                 )
     except DrimeAPIError as e:
         out.error(f"Error downloading folder contents: {e}")
@@ -335,6 +338,7 @@ def download_single_file(
     output_override: Optional[str] = None,
     single_file: bool = False,
     show_progress: bool = True,
+    workspace_id: int | None = None,
 ) -> None:
     """Download a single file.
 
@@ -398,6 +402,7 @@ def download_single_file(
             show_progress,
             no_progress,
             out,
+            workspace_id=workspace_id,
         )
 
         downloaded_files.append(

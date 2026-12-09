@@ -49,8 +49,8 @@ from pydrime.file_entries_manager import FileEntriesManager  # noqa: E402
 from pydrime.models import FileEntriesResult, FileEntry  # noqa: E402
 from pydrime.output import OutputFormatter  # noqa: E402
 from pydrime.utils import (  # noqa: E402
-    DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
     DEFAULT_CHUNK_SIZE,
+    DEFAULT_MULTIPART_THRESHOLD,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ class _DrimeClientAdapter:
         relative_path: str,
         storage_id: int = 0,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
-        use_multipart_threshold: int = DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
+        use_multipart_threshold: int = DEFAULT_MULTIPART_THRESHOLD,
         progress_callback: Any = None,
     ):
         """Upload file (adapted signature for syncengine protocol).

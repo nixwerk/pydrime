@@ -32,11 +32,22 @@ class TestDrimeClient:
         assert client.api_key == "test_key"
         assert client.api_url == "https://app.drime.cloud/api/v1"
 
+    def test_init_with_preferred_token_argument(self):
+        client = DrimeClient(token="preferred-token")
+        assert client.token == "preferred-token"
+        assert client.api_key == "preferred-token"
+
+    def test_init_rejects_both_token_aliases(self):
+        with pytest.raises(ValueError, match="Pass either token or api_key"):
+            DrimeClient(token="token", api_key="api-key")
+
     def test_init_without_api_key_raises_error(self):
         """Test that initializing without API key raises error."""
         with patch("pydrime.api.config") as mock_config:
             mock_config.api_key = None
-            with pytest.raises(DrimeAPIError, match="API key not configured"):
+            mock_config.api_key = None
+            mock_config.token = None
+            with pytest.raises(DrimeAPIError, match="Access token not configured"):
                 DrimeClient(api_key=None)
 
     def test_init_with_custom_api_url(self):
@@ -116,9 +127,7 @@ class TestAPIRequest:
         )
 
         client = DrimeClient(api_key="test_key")
-        with pytest.raises(
-            DrimeAPIError, match="Invalid API key or unauthorized access"
-        ):
+        with pytest.raises(DrimeAPIError, match="Invalid or revoked access token"):
             client._request("GET", "/test")
 
     @patch("pydrime.api.httpx.Client.request")
@@ -226,7 +235,7 @@ class TestAPIRequest:
         client = DrimeClient(api_key="test_key", max_retries=0)
         with pytest.raises(
             DrimeAPIError,
-            match="API request failed with status 500: Internal server error occurred",
+            match="Internal server error occurred",
         ):
             client._request("GET", "/test")
 
@@ -245,9 +254,7 @@ class TestAPIRequest:
         )
 
         client = DrimeClient(api_key="test_key")
-        with pytest.raises(
-            DrimeAPIError, match="API request failed with status 400: Bad request"
-        ):
+        with pytest.raises(DrimeAPIError, match="Bad request"):
             client._request("GET", "/test")
 
     @patch("pydrime.api.httpx.Client.request")
@@ -1744,43 +1751,30 @@ class TestMimeTypeDetection:
             test_file.unlink()
 
     @patch("pydrime.api.DrimeClient._detect_mime_type")
-    @patch("pydrime.api.DrimeClient._get_client")
+    @patch("pydrime.api.DrimeClient._request")
     def test_upload_file_uses_mime_detection_small_file(
-        self, mock_get_client, mock_detect_mime
+        self, mock_request, mock_detect_mime
     ):
         """Test that upload_file uses MIME detection for small files."""
         import tempfile
         from pathlib import Path
-        from unittest.mock import MagicMock
 
         mock_detect_mime.return_value = "text/plain"
-
-        # Mock the HTTP client response (upload_file_simple uses client.post)
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
+        mock_request.return_value = {
             "status": "success",
             "fileEntry": {"id": 123},
         }
-
-        mock_client = MagicMock()
-        mock_client.post.return_value = mock_response
-        mock_get_client.return_value = mock_client
-
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
             f.write("small file")
             test_file = Path(f.name)
 
         try:
             client = DrimeClient(api_key="test_key")
-            # Upload small file (below multipart threshold), skip verification
             client.upload_file(
                 test_file,
                 use_multipart_threshold=1024 * 1024,
                 verify_upload=False,
             )
-
-            # Verify MIME detection was called
             mock_detect_mime.assert_called_once_with(test_file)
         finally:
             test_file.unlink()
@@ -1846,33 +1840,31 @@ class TestMimeTypeDetection:
         # Verify MIME detection was called
         mock_detect_mime.assert_called_once_with(test_file)
 
-    def test_upload_threshold_is_exclusive(self, tmp_path):
-        """The threshold itself uses simple upload, while larger files use multipart."""
+    def test_upload_threshold_is_inclusive(self, tmp_path):
+        """Select multipart at and above the configured size threshold."""
         file_path = tmp_path / "boundary.bin"
-        file_path.write_bytes(b"12345")
         client = DrimeClient(api_key="test_key")
         simple_upload = Mock(return_value={"mode": "simple"})
         multipart_upload = Mock(return_value={"mode": "multipart"})
         client.upload_file_simple = simple_upload
         client.upload_file_multipart = multipart_upload
 
-        result = client.upload_file(
-            file_path,
-            use_multipart_threshold=5,
-            verify_upload=False,
-        )
-        assert result == {"mode": "simple"}
+        file_path.write_bytes(b"1234")
+        assert client.upload_file(
+            file_path, use_multipart_threshold=5, verify_upload=False
+        ) == {"mode": "simple"}
         simple_upload.assert_called_once()
         multipart_upload.assert_not_called()
 
-        file_path.write_bytes(b"123456")
-        result = client.upload_file(
-            file_path,
-            use_multipart_threshold=5,
-            verify_upload=False,
-        )
-        assert result == {"mode": "multipart"}
+        file_path.write_bytes(b"12345")
+        assert client.upload_file(
+            file_path, use_multipart_threshold=5, verify_upload=False
+        ) == {"mode": "multipart"}
         multipart_upload.assert_called_once()
+
+        file_path.write_bytes(b"123456")
+        client.upload_file(file_path, use_multipart_threshold=5, verify_upload=False)
+        assert multipart_upload.call_count == 2
         client.close()
 
 
@@ -1880,27 +1872,20 @@ class TestUploadVerification:
     """Tests for upload verification and retry logic."""
 
     @patch("pydrime.api.DrimeClient._detect_mime_type")
-    @patch("pydrime.api.DrimeClient._get_client")
+    @patch("pydrime.api.DrimeClient._request")
     def test_upload_file_with_verification_success(
-        self, mock_get_client, mock_detect_mime
+        self, mock_request, mock_detect_mime
     ):
         """Test upload with successful verification."""
         import tempfile
         from pathlib import Path
-        from unittest.mock import MagicMock
 
         mock_detect_mime.return_value = "text/plain"
-
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
             f.write("test content")
             test_file = Path(f.name)
-
         file_size = test_file.stat().st_size
-
-        # Mock the HTTP client response (upload_file_simple uses client.post)
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.json.return_value = {
+        mock_request.return_value = {
             "status": "success",
             "fileEntry": {
                 "id": 123,
@@ -1909,10 +1894,6 @@ class TestUploadVerification:
             },
         }
 
-        mock_client = MagicMock()
-        mock_client.post.return_value = mock_response
-        mock_get_client.return_value = mock_client
-
         try:
             client = DrimeClient(api_key="test_key")
             result = client.upload_file(
@@ -1920,59 +1901,39 @@ class TestUploadVerification:
                 use_multipart_threshold=1024 * 1024,
                 verify_upload=True,
             )
-
             assert result["status"] == "success"
             assert result["fileEntry"]["id"] == 123
         finally:
             test_file.unlink()
 
     @patch("pydrime.api.DrimeClient._detect_mime_type")
-    @patch("pydrime.api.DrimeClient._get_client")
     @patch("pydrime.api.DrimeClient._request")
-    def test_upload_file_retry_on_missing_users(
-        self, mock_request, mock_get_client, mock_detect_mime
-    ):
+    def test_upload_file_retry_on_missing_users(self, mock_request, mock_detect_mime):
         """Test upload retries when users field is missing in response."""
         import tempfile
         from pathlib import Path
-        from unittest.mock import MagicMock
 
         mock_detect_mime.return_value = "text/plain"
-
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
             f.write("test content")
             test_file = Path(f.name)
-
         file_size = test_file.stat().st_size
         messages = []
-
-        # Mock HTTP client responses for simple upload
-        # First response: missing users -> triggers retry
-        # Second response: with users -> success
-        mock_response1 = MagicMock()
-        mock_response1.status_code = 200
-        mock_response1.json.return_value = {
-            "status": "success",
-            "fileEntry": {"id": 123, "file_size": file_size},
-        }
-
-        mock_response2 = MagicMock()
-        mock_response2.status_code = 200
-        mock_response2.json.return_value = {
-            "status": "success",
-            "fileEntry": {
-                "id": 456,
-                "file_size": file_size,
-                "users": [{"id": 1, "email": "test@example.com"}],
+        mock_request.side_effect = [
+            {
+                "status": "success",
+                "fileEntry": {"id": 123, "file_size": file_size},
             },
-        }
-
-        mock_client = MagicMock()
-        mock_client.post.side_effect = [mock_response1, mock_response2]
-        mock_get_client.return_value = mock_client
-
-        # Mock delete call (for cleaning up failed entry)
-        mock_request.return_value = {"status": "success"}
+            {"status": "success"},
+            {
+                "status": "success",
+                "fileEntry": {
+                    "id": 456,
+                    "file_size": file_size,
+                    "users": [{"id": 1, "email": "test@example.com"}],
+                },
+            },
+        ]
 
         try:
             client = DrimeClient(api_key="test_key")
@@ -1982,11 +1943,9 @@ class TestUploadVerification:
                 verify_upload=True,
                 message_callback=lambda msg: messages.append(msg),
             )
-
             assert result["status"] == "success"
             assert result["fileEntry"]["id"] == 456
-            # Verify message callback was called
-            assert len(messages) > 0
+            assert messages
             assert "Retrying" in messages[0]
         finally:
             test_file.unlink()

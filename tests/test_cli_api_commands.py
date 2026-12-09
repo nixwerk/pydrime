@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 from collections.abc import Iterator
 from unittest.mock import Mock, patch
 
@@ -212,18 +213,18 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
     api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
 
 
-def test_extract_prompts_for_password_without_cli_secret(runner, api_client):
-    api_client.extract_archive.return_value = {"status": "extracted"}
+def test_extract_rejects_password_prompt_in_json_mode(runner, api_client):
     result = runner.invoke(
         main,
         ["--json", "extract", "10", "--parent", "0", "--password"],
         input="archive-secret\n",
     )
-    assert result.exit_code == 0
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "interaction_required"
     assert "archive-secret" not in result.output
-    api_client.extract_archive.assert_called_once_with(
-        10, 0, password="archive-secret", workspace_id=9
-    )
+    api_client.extract_archive.assert_not_called()
 
 
 def test_remaining_file_api_commands(runner, api_client):
@@ -277,6 +278,60 @@ def test_remaining_file_api_commands(runner, api_client):
     api_client.convert_file.assert_called_once_with(
         "https://example.test/a", "a.doc", "pdf", 9
     )
+
+
+def test_cd_parent_uses_the_default_nonzero_workspace(runner, api_client, monkeypatch):
+    monkeypatch.setattr(
+        "pydrime.cli.utility_commands.config.get_current_folder",
+        Mock(return_value=123),
+    )
+    monkeypatch.setattr(
+        "pydrime.cli.utility_commands.config.save_current_folder", Mock()
+    )
+    api_client.get_folder_info.return_value = {"parent_id": 22}
+    api_client.get_file_entries.return_value = {"data": []}
+
+    result = runner.invoke(main, ["cd", ".."])
+
+    assert result.exit_code == 0
+    api_client.get_folder_info.assert_called_once_with(123, workspace_id=9)
+    api_client.get_file_entries.assert_not_called()
+
+
+def test_listing_uses_the_default_nonzero_workspace(runner, api_client, monkeypatch):
+    monkeypatch.setattr(
+        "pydrime.cli.list_commands.DrimeClient", Mock(return_value=api_client)
+    )
+    api_client.get_file_entries.return_value = {"data": []}
+
+    result = runner.invoke(main, ["--json", "ls"])
+
+    assert result.exit_code == 0
+    assert api_client.get_file_entries.call_args.kwargs["workspace_id"] == 9
+
+
+def test_download_uses_the_default_nonzero_workspace(runner, api_client, monkeypatch):
+    monkeypatch.setattr(
+        "pydrime.cli.download_command.DrimeClient", Mock(return_value=api_client)
+    )
+    api_client.resolve_entry_identifier.return_value = 10
+    api_client.get_file_entries.return_value = {
+        "data": [
+            {
+                "id": 10,
+                "name": "report.txt",
+                "type": "file",
+                "hash": "opaque-address",
+            }
+        ]
+    }
+
+    result = runner.invoke(main, ["--json", "download", "10", "--no-progress"])
+
+    assert result.exit_code == 0
+    assert api_client.resolve_entry_identifier.call_args.kwargs["workspace_id"] == 9
+    assert api_client.get_file_entries.call_args.kwargs["workspace_id"] == 9
+    assert api_client.download_file.call_args.kwargs["workspace_id"] == 9
 
 
 def test_rm_empty_trash_and_noninteractive_safety(runner, api_client):

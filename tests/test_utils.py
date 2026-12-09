@@ -5,7 +5,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from pydrime.utils import (
+    DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
+    DEFAULT_CHUNK_SIZE,
     DEFAULT_MULTIPART_THRESHOLD,
+    MULTIPART_MIN_BYTES,
     RemoteFileVerificationResult,
     _should_use_multipart,
     _validate_multipart_options,
@@ -715,19 +718,27 @@ class TestVerifyRemoteFilesHaveUsers:
         assert "VERIFY" in captured.out
 
 
+def test_defaults_match_drime_upload_guide():
+    assert MULTIPART_MIN_BYTES == 5_242_880
+    assert DEFAULT_MULTIPART_THRESHOLD == MULTIPART_MIN_BYTES
+    assert DEFAULT_CHUNK_SIZE == MULTIPART_MIN_BYTES
+    assert DEFAULT_ADAPTER_MULTIPART_THRESHOLD == DEFAULT_MULTIPART_THRESHOLD
+
+
 class TestMultipartUploadPolicy:
     """Tests for multipart upload policy and CLI option boundaries."""
 
     @pytest.mark.parametrize(
         ("file_size", "expected"),
         [
-            (DEFAULT_MULTIPART_THRESHOLD - 1, False),
-            (DEFAULT_MULTIPART_THRESHOLD, False),
-            (DEFAULT_MULTIPART_THRESHOLD + 1, True),
+            (5_242_879, False),
+            (5_242_880, True),
+            (5_242_881, True),
         ],
     )
-    def test_multipart_starts_only_above_threshold(self, file_size, expected):
-        """Files at the threshold use simple upload; larger files use multipart."""
+    def test_multipart_starts_at_threshold(self, file_size, expected):
+        """Files at or above 5 MiB use multipart upload."""
+
         assert _should_use_multipart(file_size, DEFAULT_MULTIPART_THRESHOLD) is expected
 
     @pytest.mark.parametrize("chunk_size,threshold", [(5, 1), (5, 5), (100, 100)])

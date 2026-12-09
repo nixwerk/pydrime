@@ -1,65 +1,91 @@
 """Init command for configuring Drime Cloud API key."""
 
-from typing import Any
+from typing import Any, Optional
 
 import click
 
 from ..api import DrimeClient
 from ..config import config
-from ..exceptions import DrimeAPIError
+from ..exceptions import DrimeAPIError, DrimeInteractionRequiredError
 from ..output import OutputFormatter
 
 
 @click.command()
 @click.option(
+    "--token",
     "--api-key",
     "-k",
-    prompt="Enter your Drime Cloud API key",
-    help="Drime Cloud API key",
+    "api_key",
+    envvar=["DRIME_API_TOKEN", "DRIME_API_KEY"],
+    help="Personal access token (legacy --api-key alias supported)",
 )
 @click.pass_context
-def init(ctx: Any, api_key: str) -> None:
+def init(ctx: Any, api_key: Optional[str]) -> None:
     """Initialize Drime Cloud configuration.
 
-    Stores your API key in ~/.config/pydrime/config for future use.
+    Stores your API token in ~/.config/pydrime/config for future use.
     """
     out: OutputFormatter = ctx.obj["out"]
+    api_key = api_key or ctx.obj.get("api_key")
 
     try:
-        # Validate API key by attempting to use it
+        if not api_key:
+            if out.json_output:
+                out.error(
+                    DrimeInteractionRequiredError(
+                        "Pass the token with --token in JSON mode.",
+                        details={"required_option": "--token"},
+                    )
+                )
+                ctx.exit(1)
+            api_key = click.prompt("Enter your Drime Cloud API token", hide_input=True)
+        out.add_secret(api_key)
+
         out.info("Validating API key...")
         client = DrimeClient(api_key=api_key)
 
-        # Try to make a simple API call to validate the key
         try:
             user_info = client.get_logged_user()
-            # Check if user is null (invalid API key)
             if not user_info or not user_info.get("user"):
-                out.error("API key validation failed: Invalid API key")
+                message = "API key validation failed: Invalid API key"
+                if out.json_output:
+                    out.error(
+                        DrimeInteractionRequiredError(
+                            f"{message}. Saving an invalid key requires "
+                            "interactive confirmation."
+                        )
+                    )
+                    ctx.exit(1)
+                out.error(message)
                 if not click.confirm("Save API key anyway?", default=False):
                     out.warning("Configuration cancelled.")
                     ctx.exit(1)
             else:
-                out.success("✓ API key is valid")
-        except DrimeAPIError as e:
-            out.error(f"API key validation failed: {e}")
+                out.success("API key is valid")
+        except DrimeAPIError as exc:
+            if out.json_output:
+                out.error(exc)
+                ctx.exit(1)
+            out.error(f"API key validation failed: {exc}")
             if not click.confirm("Save API key anyway?", default=False):
                 out.warning("Configuration cancelled.")
                 ctx.exit(1)
 
-        # Save the API key
         config.save_api_key(api_key)
         config_path = config.get_config_path()
-
-        out.print_summary(
-            "Initialization Complete",
-            [
-                ("Status", "✓ Configuration saved successfully"),
-                ("Config file", str(config_path)),
-                ("Note", "You can now use drime commands without specifying --api-key"),
-            ],
-        )
-
-    except Exception as e:
-        out.error(f"Initialization failed: {e}")
+        if out.json_output:
+            out.output_json({"configured": True, "config_path": str(config_path)})
+        else:
+            out.print_summary(
+                "Initialization Complete",
+                [
+                    ("Status", "Configuration saved successfully"),
+                    ("Config file", str(config_path)),
+                    ("Note", "Use commands without specifying --api-key"),
+                ],
+            )
+    except click.exceptions.Exit:
+        raise
+    except Exception as exc:
+        out.error(f"Initialization failed: {exc}")
         ctx.exit(1)

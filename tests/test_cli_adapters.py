@@ -45,6 +45,7 @@ class TestDrimeClientAdapter:
             workspace_id=5,  # Should convert to workspace_id
             chunk_size=1024,
             use_multipart_threshold=2048,
+            calculate_sha256=True,
             progress_callback=None,
         )
 

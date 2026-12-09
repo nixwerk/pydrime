@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, TypeVar
 
@@ -15,6 +16,7 @@ from syncengine.protocols import (
     StorageTransientError,
 )
 
+from ..config import config
 from ..exceptions import (
     DrimeAPIError,
     DrimeNetworkError,
@@ -23,7 +25,8 @@ from ..exceptions import (
 )
 from ..file_entries_manager import FileEntriesManager
 from ..models import FileEntry
-from ..utils import DEFAULT_ADAPTER_MULTIPART_THRESHOLD, DEFAULT_CHUNK_SIZE
+from ..policy import Action
+from ..utils import DEFAULT_CHUNK_SIZE, DEFAULT_MULTIPART_THRESHOLD
 
 if TYPE_CHECKING:
     from ..api import DrimeClient
@@ -103,7 +106,12 @@ class _SyncFileEntry:
 
     @property
     def updated_at(self) -> str | None:
-        return self._entry.updated_at
+        last_modified = self._entry.client_last_modified
+        if last_modified is not None:
+            return datetime.fromtimestamp(
+                last_modified / 1000, tz=timezone.utc
+            ).isoformat()
+        return None
 
     @property
     def download_id(self) -> str | None:
@@ -160,15 +168,26 @@ class _DrimeClientAdapter:
     """
 
     capabilities = StorageCapabilities(
-        content_hash=False,
-        modification_time=False,
+        content_hash=True,
+        content_hash_algorithm="sha256",
+        modification_time=True,
         stable_entry_id=True,
         move=True,
     )
 
-    def __init__(self, client: DrimeClient, workspace_id: int = 0) -> None:
+    def __init__(
+        self,
+        client: DrimeClient,
+        workspace_id: int | None = None,
+        calculate_sha256: bool = True,
+    ) -> None:
         self._client = client
-        self._workspace_id = workspace_id
+        self._policy = config.execution_policy
+        self._workspace_id = self._policy.resolve_workspace(workspace_id)
+        self._calculate_sha256 = calculate_sha256
+
+    def _require_action(self, action: Action) -> None:
+        self._policy.require(action)
 
     def __getattr__(self, name: str) -> Any:
         """Forward non-protocol convenience methods to the wrapped client."""
@@ -180,18 +199,21 @@ class _DrimeClientAdapter:
         relative_path: str,
         storage_id: int = 0,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
-        use_multipart_threshold: int = DEFAULT_ADAPTER_MULTIPART_THRESHOLD,
+        use_multipart_threshold: int = DEFAULT_MULTIPART_THRESHOLD,
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> dict[str, Any]:
         """Upload a file to the workspace identified by ``storage_id``."""
+        self._require_action(Action.WRITE)
+        workspace_id = self._policy.resolve_workspace(storage_id)
         return _storage_api_call(
             lambda: self._client.upload_file(
                 file_path=file_path,
                 relative_path=relative_path,
-                workspace_id=storage_id,
+                workspace_id=workspace_id,
                 chunk_size=chunk_size,
                 use_multipart_threshold=use_multipart_threshold,
                 progress_callback=progress_callback,
+                calculate_sha256=self._calculate_sha256,
             )
         )
 
@@ -202,11 +224,13 @@ class _DrimeClientAdapter:
         progress_callback: Callable[[int, int], None] | None = None,
     ) -> Path:
         """Download a file using Drime's opaque hash identifier."""
+        self._require_action(Action.READ)
         return _storage_api_call(
             lambda: self._client.download_file(
                 hash_value=download_id,
                 output_path=output_path,
                 progress_callback=progress_callback,
+                workspace_id=self._workspace_id,
             )
         )
 
@@ -214,6 +238,7 @@ class _DrimeClientAdapter:
         self, entry_ids: list[int], delete_forever: bool = False
     ) -> Any:
         """Delete entries from the workspace bound to this adapter."""
+        self._require_action(Action.DELETE)
         return _storage_api_call(
             lambda: self._client.delete_file_entries(
                 entry_ids,
@@ -229,11 +254,13 @@ class _DrimeClientAdapter:
         storage_id: int = 0,
     ) -> dict[str, Any]:
         """Create a folder and normalize the result for syncengine 0.4."""
+        self._require_action(Action.MKDIR)
+        workspace_id = self._policy.resolve_workspace(storage_id)
         result = _storage_api_call(
             lambda: self._client.create_folder(
                 name=name,
                 parent_id=parent_id,
-                workspace_id=storage_id,
+                workspace_id=workspace_id,
             )
         )
         folder = result.get("folder", result)
@@ -241,12 +268,15 @@ class _DrimeClientAdapter:
 
     def resolve_path_to_id(self, path: str, storage_id: int = 0) -> int | None:
         """Resolve a path in the workspace specified by ``storage_id``."""
+        self._require_action(Action.READ)
+        workspace_id = self._policy.resolve_workspace(storage_id)
         return _storage_api_call(
-            lambda: self._client.resolve_path_to_id(path, workspace_id=storage_id)
+            lambda: self._client.resolve_path_to_id(path, workspace_id=workspace_id)
         )
 
     def move_file_entries(self, entry_ids: list[int], destination_id: int) -> Any:
         """Move entries within the workspace bound to this adapter."""
+        self._require_action(Action.MOVE)
         return _storage_api_call(
             lambda: self._client.move_file_entries(
                 entry_ids,
@@ -257,6 +287,7 @@ class _DrimeClientAdapter:
 
     def update_file_entry(self, entry_id: int, name: str) -> Any:
         """Rename an entry in the workspace bound to this adapter."""
+        self._require_action(Action.RENAME)
         return _storage_api_call(
             lambda: self._client.update_file_entry(
                 entry_id,

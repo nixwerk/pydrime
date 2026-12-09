@@ -8,8 +8,9 @@ from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..utils import is_glob_pattern
-from .api_command_helpers import require_confirmation
+from .api_command_helpers import require_confirmation, resolve_workspace_id
 
 
 @click.command()
@@ -79,7 +80,9 @@ def rename(
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         # Resolve identifier to entry ID
@@ -145,6 +148,12 @@ def rm(
 
     if workspace is None:
         workspace = config.get_default_workspace() or 0
+    else:
+        try:
+            workspace = resolve_workspace_id(workspace)
+        except DrimeAPIError as exc:
+            out.error(str(exc))
+            ctx.exit(1)
 
     if empty_trash and entry_identifiers:
         out.error("Do not provide entry identifiers with --empty-trash")
@@ -152,7 +161,9 @@ def rm(
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         entry_ids: list[int] = []
 
         if not empty_trash:
@@ -292,7 +303,9 @@ def share(
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         # Expand glob patterns to entry names

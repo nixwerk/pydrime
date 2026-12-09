@@ -17,6 +17,7 @@ from ..download_helpers import (
 from ..exceptions import DrimeAPIError
 from ..models import FileEntry
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..utils import is_glob_pattern
 from .adapters import _DrimeClientAdapter, create_entries_manager_factory
 
@@ -103,7 +104,9 @@ def download(
     try:
         client = DrimeClient(api_key=api_key)
         downloaded_files: list[dict] = []
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         # Create output directory if specified
@@ -146,7 +149,9 @@ def download(
             )
             if not hash_value:
                 return None
-            return get_entry_from_hash(client, hash_value, identifier, out)
+            return get_entry_from_hash(
+                client, hash_value, identifier, out, workspace_id=workspace
+            )
 
         def download_entry_with_sync(
             identifier: str,
@@ -260,6 +265,7 @@ def download(
                     output_override=output if len(entry_identifiers) == 1 else None,
                     single_file=(len(expanded_identifiers) == 1),
                     show_progress=True,
+                    workspace_id=workspace,
                 )
             return True
 

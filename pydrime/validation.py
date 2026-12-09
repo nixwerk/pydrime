@@ -164,6 +164,8 @@ def _output_validation_results(
         size_mismatch_files: List of size mismatch file results
         incomplete_files: List of incomplete file results
     """
+    if out.json_output:
+        return
     out.print("\n" + "-" * 60)
     out.print("Validation Results")
     out.print("-" * 60 + "\n")

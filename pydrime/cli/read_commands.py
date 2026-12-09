@@ -8,6 +8,7 @@ from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 
 
 def _get_file_content_lines(
@@ -45,7 +46,9 @@ def _get_file_content_lines(
         return None, None
 
     # Get entry details to check it's a file
-    entry = get_entry_from_hash(client, hash_value, identifier, out)
+    entry = get_entry_from_hash(
+        client, hash_value, identifier, out, workspace_id=workspace
+    )
 
     if not entry:
         return None, None
@@ -55,7 +58,9 @@ def _get_file_content_lines(
         return None, None
 
     # Get file content
-    content = client.get_file_content(hash_value, max_bytes=max_bytes)
+    content = client.get_file_content(
+        hash_value, max_bytes=max_bytes, workspace_id=workspace
+    )
 
     # Try to decode as text
     try:
@@ -105,7 +110,9 @@ def cat(ctx: Any, identifier: str, number: bool) -> None:
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         lines, filename = _get_file_content_lines(
@@ -173,7 +180,9 @@ def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         if num_bytes is not None:
@@ -191,7 +200,9 @@ def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
                 ctx.exit(1)
                 return
 
-            entry = get_entry_from_hash(client, hash_value, identifier, out)
+            entry = get_entry_from_hash(
+                client, hash_value, identifier, out, workspace_id=workspace
+            )
             if not entry:
                 ctx.exit(1)
                 return
@@ -201,7 +212,9 @@ def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
                 ctx.exit(1)
                 return
 
-            content = client.get_file_content(hash_value, max_bytes=num_bytes)
+            content = client.get_file_content(
+                hash_value, max_bytes=num_bytes, workspace_id=workspace
+            )
 
             if out.json_output:
                 try:
@@ -299,7 +312,9 @@ def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
 
     try:
         client = DrimeClient(api_key=api_key)
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
         workspace = config.get_default_workspace() or 0
 
         if num_bytes is not None:
@@ -317,7 +332,9 @@ def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
                 ctx.exit(1)
                 return
 
-            entry = get_entry_from_hash(client, hash_value, identifier, out)
+            entry = get_entry_from_hash(
+                client, hash_value, identifier, out, workspace_id=workspace
+            )
             if not entry:
                 ctx.exit(1)
                 return
@@ -328,7 +345,7 @@ def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
                 return
 
             # For tail -c, we need to read the whole file
-            content = client.get_file_content(hash_value)
+            content = client.get_file_content(hash_value, workspace_id=workspace)
             content = content[-num_bytes:] if len(content) > num_bytes else content
 
             if out.json_output:

@@ -1,5 +1,6 @@
 """Unit tests for the Drime CLI commands."""
 
+import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -8,7 +9,17 @@ import pytest
 from click.testing import CliRunner
 
 from pydrime.cli import main
-from pydrime.exceptions import DrimeAPIError, DrimeNotFoundError
+from pydrime.config import Config, config
+from pydrime.exceptions import (
+    DrimeAPIError,
+    DrimeNotFoundError,
+    DrimePermissionError,
+)
+from pydrime.policy import ExecutionPolicy
+
+
+def _unlocked_workspace_policy() -> ExecutionPolicy:
+    return ExecutionPolicy.from_profile("default", {}, None, None)
 
 
 def _resolve_integer_entry(*, identifier: str, **_kwargs: Any) -> int:
@@ -19,6 +30,17 @@ def _resolve_integer_entry(*, identifier: str, **_kwargs: Any) -> int:
 def runner():
     """Provide a Click CLI test runner."""
     return CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def isolate_cli_configuration(tmp_path, monkeypatch):
+    """Keep CLI tests independent of credentials in the user's configuration."""
+    monkeypatch.delenv("DRIME_API_TOKEN", raising=False)
+    monkeypatch.delenv("DRIME_API_KEY", raising=False)
+    config_dir = tmp_path / ".config" / "pydrime"
+    monkeypatch.setattr(Config, "CONFIG_DIR", config_dir)
+    monkeypatch.setattr(Config, "CONFIG_FILE", config_dir / "config")
+    config.__init__()
 
 
 @pytest.fixture
@@ -4141,6 +4163,7 @@ class TestWorkspaceCommand:
     def test_workspace_set_to_personal(self, mock_config, mock_client_class, runner):
         """Test setting workspace to personal (0)."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.save_default_workspace = Mock()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
@@ -4156,6 +4179,7 @@ class TestWorkspaceCommand:
     def test_workspace_set_to_custom(self, mock_config, mock_client_class, runner):
         """Test setting workspace to custom ID."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.save_default_workspace = Mock()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
@@ -4178,6 +4202,7 @@ class TestWorkspaceCommand:
     def test_workspace_set_invalid_id(self, mock_config, mock_client_class, runner):
         """Test setting workspace to invalid ID."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
         mock_client.get_workspaces.return_value = {
@@ -4196,6 +4221,7 @@ class TestWorkspaceCommand:
     def test_workspace_set_by_name(self, mock_config, mock_client_class, runner):
         """Test setting workspace by name."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.save_default_workspace = Mock()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
@@ -4221,6 +4247,7 @@ class TestWorkspaceCommand:
     ):
         """Test setting workspace by name with different case."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.save_default_workspace = Mock()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
@@ -4244,6 +4271,7 @@ class TestWorkspaceCommand:
     ):
         """Test setting workspace with non-existent name."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_client = Mock()
         mock_client_class.return_value = mock_client
         mock_client.get_workspaces.return_value = {
@@ -4257,6 +4285,27 @@ class TestWorkspaceCommand:
         assert result.exit_code == 1
         assert "not found" in result.output.lower()
         assert "NonExistent" in result.output
+
+    @patch("pydrime.cli.workspace_commands.require_api_client")
+    @patch("pydrime.cli.workspace_commands.config")
+    def test_locked_workspace_use_only_asserts_pinned_id(
+        self, mock_config, mock_client, runner
+    ):
+        mock_config.execution_policy = ExecutionPolicy.from_profile(
+            "locked",
+            {"locked": True, "workspace_id": 9, "policy": {}},
+            None,
+            None,
+        )
+
+        mismatch = runner.invoke(main, ["workspace", "use", "0"])
+        assert mismatch.exit_code == 1
+        assert "pinned to workspace 9" in mismatch.output
+
+        match = runner.invoke(main, ["workspace", "use", "9"])
+        assert match.exit_code == 0
+        assert "9" in match.output
+        mock_client.assert_not_called()
 
 
 class TestRenameCommand:
@@ -6011,3 +6060,163 @@ class TestVaultSyncCommand:
         assert result.exit_code == 0
         assert "--chunk-size" in result.output
         assert "--multipart-threshold" in result.output
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_json_dry_run_emits_one_structured_result(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    mock_cli_config.is_configured.return_value = True
+    mock_cli_config.get_default_workspace.return_value = 0
+    mock_cli_config.get_current_folder.return_value = None
+    mock_auth_config.is_configured.return_value = True
+    mock_client_class.return_value = Mock()
+
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+    result = runner.invoke(main, ["--json", "upload", str(source), "--dry-run"])
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["schema"] == "pydrime.cli.v1"
+    assert payload["ok"] is True
+    assert payload["command"] == "upload"
+    assert payload["data"]["preview"]["files"][0]["path"] == "document.txt"
+    assert payload["data"]["preview"]["total"]["size_bytes"] == len("content")
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_json_api_error_is_structured(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    client.upload_file.side_effect = DrimePermissionError(
+        "Missing write scope", status_code=403, required_scope="files:write"
+    )
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    result = runner.invoke(
+        main, ["--json", "upload", str(source), "--on-duplicate", "skip"]
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "missing_scope"
+    assert payload["error"]["required_scope"] == "files:write"
+    assert "[progress" not in result.output
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+@patch("pydrime.cli.upload_command.validate_single_file")
+def test_upload_json_validation_failure_preserves_result(
+    validate_single_file,
+    mock_cli_config,
+    mock_auth_config,
+    mock_client_class,
+    runner,
+    tmp_path,
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    client.upload_file.return_value = {"fileEntry": {"id": 14}}
+    validate_single_file.return_value = {
+        "has_issues": True,
+        "missing": [{"path": "document.txt"}],
+    }
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    result = runner.invoke(
+        main,
+        ["--json", "upload", str(source), "--on-duplicate", "skip", "--validate"],
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["data"]["success"] == 1
+    assert payload["data"]["validation"]["has_issues"] is True
+    assert payload["error"]["code"] == "validation_failed"
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+@patch("pydrime.cli.upload_command.DuplicateHandler._lookup_duplicate_ids")
+@patch("pydrime.cli.upload_command.DuplicateHandler._batch_check_folders")
+def test_upload_json_duplicate_ask_returns_interaction_required(
+    batch_check_folders,
+    lookup_duplicate_ids,
+    mock_cli_config,
+    mock_auth_config,
+    mock_client_class,
+    runner,
+    tmp_path,
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": ["document.txt"]}
+    batch_check_folders.return_value = set()
+    lookup_duplicate_ids.return_value = {"document.txt": [(14, None)]}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    result = runner.invoke(main, ["--json", "upload", str(source)])
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "interaction_required"
+    assert client.upload_file.called is False
+
+
+def _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class):
+    mock_cli_config.is_configured.return_value = True
+    mock_cli_config.get_default_workspace.return_value = 0
+    mock_cli_config.get_current_folder.return_value = None
+    mock_auth_config.is_configured.return_value = True
+    mock_client_class.return_value = Mock()
+
+
+@patch("syncengine.SyncEngine")
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_json_partial_result_is_single_document(
+    mock_cli_config,
+    mock_auth_config,
+    mock_client_class,
+    sync_engine_class,
+    runner,
+    tmp_path,
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    sync_engine_class.return_value.sync_pair.return_value = {
+        "uploads": 1,
+        "errors": 1,
+        "skips": 0,
+    }
+    source = tmp_path / "collection"
+    source.mkdir()
+    (source / "document.txt").write_text("content")
+
+    result = runner.invoke(main, ["--json", "upload", str(source)])
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["data"] == {"success": 1, "failed": 1, "skipped": 0}
+    assert payload["error"]["code"] == "upload_failed"

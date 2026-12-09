@@ -9,10 +9,14 @@ import click
 
 from ..api import DrimeClient
 from ..config import config
-from ..exceptions import DrimeAPIError
+from ..exceptions import DrimeAPIError, DrimePolicyError
 from ..output import OutputFormatter
 from ..workspace_utils import get_workspace_name
-from .api_command_helpers import require_api_client, require_confirmation
+from .api_command_helpers import (
+    require_api_client,
+    require_confirmation,
+    resolve_workspace_id,
+)
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -91,16 +95,23 @@ def _resolve_from_rows(
 def _resolve_workspace_target(
     client: DrimeClient, identifier: str
 ) -> tuple[int, str | None]:
-    """Resolve a CLI workspace target, including its personal alias."""
+    """Resolve a workspace target while enforcing the active profile selection."""
     target = identifier.strip()
+    policy = config.execution_policy
     if target.casefold() == "personal" or target == "0":
-        return 0, "Personal"
+        return policy.resolve_workspace(0), "Personal"
     if target.isdecimal():
-        return int(target), None
+        return policy.resolve_workspace(int(target)), None
+    if policy.locked:
+        raise DrimePolicyError(
+            "A locked profile requires its pinned workspace ID, not a name lookup.",
+            details={"profile": policy.profile_name},
+        )
     rows = _workspace_rows(client.get_workspaces())
     if rows is None:
         raise ValueError("Could not retrieve workspaces")
-    return _resolve_from_rows(target, rows)
+    workspace_id, name = _resolve_from_rows(target, rows)
+    return policy.resolve_workspace(workspace_id), name
 
 
 def _workspace_label(workspace_id: int, name: str | None) -> str:
@@ -199,9 +210,28 @@ def workspace_list(ctx: Any) -> None:
 @click.argument("workspace_target")
 @click.pass_context
 def workspace_use(ctx: Any, workspace_target: str) -> None:
-    """Select a workspace by ID or name, or select personal storage."""
+    """Select a workspace by ID or name, or assert a locked profile's workspace."""
     out: OutputFormatter = ctx.obj["out"]
     target = workspace_target.strip()
+    policy = config.execution_policy
+    if policy.locked:
+        try:
+            if target.casefold() == "personal" or target == "0":
+                workspace_id, name = policy.resolve_workspace(0), "Personal"
+            elif target.isdecimal():
+                workspace_id, name = policy.resolve_workspace(int(target)), None
+            else:
+                raise DrimePolicyError(
+                    "A locked profile requires its pinned workspace ID, "
+                    "not a name lookup.",
+                    details={"profile": policy.profile_name},
+                )
+        except DrimeAPIError as exc:
+            out.error(str(exc))
+            ctx.exit(1)
+        _output_local_workspace(out, workspace_id, name)
+        return
+
     if target.casefold() == "personal" or target == "0":
         workspace_id, name = 0, "Personal"
     else:
@@ -517,8 +547,11 @@ def folders(ctx: Any, workspace: Optional[int]) -> None:
     """List all folders in a workspace."""
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
-    if workspace is None:
-        workspace = config.get_default_workspace() or 0
+    workspace = (
+        config.get_default_workspace() or 0
+        if workspace is None
+        else resolve_workspace_id(workspace)
+    )
     if not config.is_configured() and not api_key:
         out.error("API key not configured.")
         out.info("Run 'pydrime init' to configure your API key")

@@ -1,11 +1,56 @@
 """Upload preview and dry-run display utilities."""
 
 from pathlib import Path, PurePosixPath
-from typing import Optional
+from typing import Any, Optional
 
 from .api import DrimeClient
 from .output import OutputFormatter
 from .workspace_utils import format_workspace_display
+
+
+def _build_upload_preview_data(
+    files_to_upload: list[tuple[Path, str]],
+    workspace: int,
+    current_folder_id: Optional[int],
+    current_folder_name: Optional[str],
+    is_dry_run: bool,
+) -> dict[str, Any]:
+    """Build structured preview data without rendering terminal output."""
+    if current_folder_id is None:
+        base_location = "/"
+    elif current_folder_name:
+        base_location = f"/{current_folder_name}"
+    else:
+        base_location = f"/Folder_{current_folder_id}"
+
+    folders_to_create = set()
+    files = []
+    total_size = 0
+    for file_path, relative_path in files_to_upload:
+        size_bytes = file_path.stat().st_size
+        total_size += size_bytes
+        files.append(
+            {
+                "source": str(file_path),
+                "path": relative_path,
+                "size_bytes": size_bytes,
+            }
+        )
+        parts = PurePosixPath(relative_path.lstrip("/")).parts
+        for index in range(len(parts) - 1):
+            folders_to_create.add("/" + str(PurePosixPath(*parts[: index + 1])))
+
+    return {
+        "dry_run": is_dry_run,
+        "destination": {
+            "workspace_id": workspace,
+            "folder_id": current_folder_id,
+            "base_location": base_location,
+        },
+        "folders_to_create": sorted(folders_to_create),
+        "files": files,
+        "total": {"files": len(files), "size_bytes": total_size},
+    }
 
 
 def display_upload_preview(
@@ -16,20 +61,39 @@ def display_upload_preview(
     current_folder_id: Optional[int],
     current_folder_name: Optional[str],
     is_dry_run: bool = False,
-) -> None:
-    """Display upload preview showing structure and files.
+) -> dict[str, Any]:
+    """Display an upload preview or return structured preview data.
 
     Args:
-        out: Output formatter
-        client: Drime API client
-        files_to_upload: List of (file_path, relative_path) tuples
-        workspace: Workspace ID
-        current_folder_id: Current folder ID
-        current_folder_name: Current folder name
-        is_dry_run: Whether this is a dry run preview
+        out: Output formatter.
+        client: Drime API client.
+        files_to_upload: List of local paths and relative destinations.
+        workspace: Workspace ID.
+        current_folder_id: Current folder ID.
+        current_folder_name: Current folder name.
+        is_dry_run: Whether this is a dry-run preview.
+
+    Returns:
+        Preview data for machine output, or an empty mapping when quiet.
     """
+    if out.json_output:
+        return _build_upload_preview_data(
+            files_to_upload,
+            workspace,
+            current_folder_id,
+            current_folder_name,
+            is_dry_run,
+        )
     if out.quiet:
-        return
+        return {}
+
+    preview_data = _build_upload_preview_data(
+        files_to_upload,
+        workspace,
+        current_folder_id,
+        current_folder_name,
+        is_dry_run,
+    )
 
     # Header
     out.print("\n" + "=" * 70)
@@ -124,3 +188,4 @@ def display_upload_preview(
     out.print("\n" + "=" * 70)
     out.print(f"Total: {len(files_to_upload)} files, {out.format_size(total_size)}")
     out.print("=" * 70 + "\n")
+    return preview_data

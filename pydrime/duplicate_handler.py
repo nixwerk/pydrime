@@ -7,7 +7,7 @@ from typing import Any, Literal, Optional
 import click
 
 from .api import DrimeClient
-from .exceptions import DrimeAPIError
+from .exceptions import DrimeAPIError, DrimeInteractionRequiredError
 from .file_entries_manager import FileEntriesManager
 from .output import OutputFormatter
 from .utils import format_size as _format_size
@@ -792,6 +792,12 @@ class DuplicateHandler:
                 entry_ids = self._duplicate_rel_paths.get(rel_path, [])
                 ids_str = ", ".join(f"ID: {entry_id}" for entry_id in entry_ids)
                 suffix = f" ({ids_str})" if ids_str else ""
+                if self.out.json_output:
+                    raise DrimeInteractionRequiredError(
+                        "A duplicate exists; retry with "
+                        "--on-duplicate replace|rename|skip.",
+                        details={"choices": ["replace", "rename", "skip"]},
+                    )
                 self.out.warning(f"Duplicate detected: '{rel_path}'{suffix}")
                 self.chosen_action = click.prompt(
                     "Action",

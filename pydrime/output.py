@@ -1,20 +1,37 @@
 """Output formatting utilities for Drime CLI."""
 
 import json
+import re
 import shutil
 import sys
 from typing import Any, Optional
 
+import click
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
 from rich.syntax import Syntax
 
+from .exceptions import (
+    DrimeAPIError,
+    DrimeAuthenticationError,
+    DrimeConfigError,
+    DrimeDownloadError,
+    DrimeInteractionRequiredError,
+    DrimeNetworkError,
+    DrimeNotFoundError,
+    DrimeOAuthError,
+    DrimePermissionError,
+    DrimePolicyError,
+    DrimeRateLimitError,
+    DrimeUploadError,
+    DrimeValidationError,
+)
 from .utils import format_size as _format_size
 
 
 class OutputFormatter:
-    """Handle different output formats for CLI commands."""
+    """Handle human presentation and the versioned machine output contract."""
 
     def __init__(
         self, json_output: bool = False, quiet: bool = False, no_color: bool = False
@@ -22,9 +39,9 @@ class OutputFormatter:
         """Initialize output formatter.
 
         Args:
-            json_output: Output in JSON format
-            quiet: Suppress non-essential output
-            no_color: Disable colored output
+            json_output: Output a single versioned JSON result.
+            quiet: Suppress non-essential human output.
+            no_color: Disable colored human output.
         """
         self.json_output = json_output
         self.quiet = quiet
@@ -39,63 +56,179 @@ class OutputFormatter:
             force_terminal=not self.no_color,
             no_color=self.no_color,
         )
+        self.context: dict[str, Any] = {
+            "profile": None,
+            "workspace_id": None,
+            "root_folder_id": None,
+        }
+        self.warnings: list[str] = []
+        self._secrets: list[str] = []
+        self._machine_emitted = False
+
+    def set_context(self, **context: Any) -> None:
+        """Update effective execution context included in machine results."""
+        self.context.update(context)
+
+    def add_secret(self, secret: str | None) -> None:
+        """Register a credential value for output redaction."""
+        if secret and secret not in self._secrets:
+            self._secrets.append(secret)
+
+    def _redact(self, value: Any) -> Any:
+        if isinstance(value, str):
+            for secret in self._secrets:
+                value = value.replace(secret, "[REDACTED]")
+            return re.sub(r"(?i)(bearer\s+)[^\s,;]+", r"\1[REDACTED]", value)
+        if isinstance(value, dict):
+            return {key: self._redact(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._redact(item) for item in value]
+        return value
+
+    def _command_name(self) -> str:
+        context = click.get_current_context(silent=True)
+        if context is None:
+            return "unknown"
+        parts = context.command_path.split()
+        return " ".join(parts[1:]) if len(parts) > 1 else parts[0]
+
+    def _emit_machine(self, payload: dict[str, Any]) -> None:
+        if self._machine_emitted:
+            return
+        sys.stdout.write(json.dumps(self._redact(payload), indent=2) + "\n")
+        self._machine_emitted = True
+
+    def _error_payload(self, error: BaseException | str) -> dict[str, Any]:
+        if not isinstance(error, DrimeAPIError):
+            return {
+                "code": "operation_failed",
+                "message": str(error),
+                "http_status": None,
+                "required_scope": None,
+                "retryable": False,
+                "retry_after": None,
+                "details": None,
+            }
+
+        if isinstance(error, DrimeInteractionRequiredError):
+            code = "interaction_required"
+        elif isinstance(error, DrimePolicyError):
+            code = "policy_denied"
+        elif isinstance(error, DrimeConfigError):
+            code = "not_configured"
+        elif isinstance(error, DrimeAuthenticationError):
+            code = "authentication_failed"
+        elif isinstance(error, DrimePermissionError):
+            code = "missing_scope" if error.required_scope else "permission_denied"
+        elif isinstance(error, DrimeNotFoundError):
+            code = "not_found"
+        elif isinstance(error, DrimeValidationError):
+            code = "validation_failed"
+        elif isinstance(error, DrimeOAuthError):
+            code = "oauth_reauth_required"
+        elif isinstance(error, DrimeRateLimitError):
+            code = "rate_limited"
+        elif isinstance(error, DrimeNetworkError):
+            code = "network_error"
+        elif isinstance(error, DrimeUploadError):
+            code = "upload_failed"
+        elif isinstance(error, DrimeDownloadError):
+            code = "download_failed"
+        elif error.status_code is not None and error.status_code >= 500:
+            code = "server_error"
+        else:
+            code = error.code
+
+        details = error.details
+        if error.field_errors is not None:
+            details = {**(details or {}), "field_errors": error.field_errors}
+        return {
+            "code": code,
+            "message": str(error),
+            "http_status": error.status_code,
+            "required_scope": error.required_scope,
+            "retryable": error.retryable,
+            "retry_after": error.retry_after,
+            "details": details,
+        }
 
     def print(self, message: str, file: Any = None) -> None:
-        """Print a message (respects quiet mode).
+        """Print a human message unless quiet or machine output is active."""
+        if not self.quiet and not self.json_output:
+            if file is None:
+                self.console.print(message)
+            else:
+                self.console.print(message, file=file)
 
-        Args:
-            message: Message to print
-            file: Output file (default: stdout)
-        """
-        if not self.quiet:
-            self.console.print(message)
-
-    def error(self, message: str) -> None:
-        """Print an error message to stderr.
-
-        Args:
-            message: Error message
-        """
-        self.console_err.print(f"[bold red]Error:[/bold red] {escape(message)}")
+    def error(self, message: BaseException | str) -> None:
+        """Print a human error or emit a structured machine error."""
+        if self.json_output:
+            self._emit_machine(
+                {
+                    "schema": "pydrime.cli.v1",
+                    "ok": False,
+                    "command": self._command_name(),
+                    "context": self.context,
+                    "error": self._error_payload(message),
+                    "data": None,
+                    "warnings": self.warnings,
+                }
+            )
+            return
+        self.console_err.print(f"[bold red]Error:[/bold red] {escape(str(message))}")
 
     def warning(self, message: str) -> None:
-        """Print a warning message to stderr.
-
-        Args:
-            message: Warning message
-        """
-        if not self.quiet:
+        """Record a machine warning or print a human warning."""
+        if self.json_output:
+            self.warnings.append(message)
+        elif not self.quiet:
             self.console_err.print(
                 f"[bold yellow]Warning:[/bold yellow] {escape(message)}"
             )
 
     def success(self, message: str) -> None:
-        """Print a success message.
-
-        Args:
-            message: Success message
-        """
-        if not self.quiet:
+        """Print a human success message."""
+        if not self.quiet and not self.json_output:
             self.console.print(f"[bold green]{escape(message)}[/bold green]")
 
     def info(self, message: str) -> None:
-        """Print an info message.
-
-        Args:
-            message: Info message
-        """
-        if not self.quiet:
+        """Print a human informational message."""
+        if not self.quiet and not self.json_output:
             self.console_err.print(f"[cyan]{escape(message)}[/cyan]")
 
-    def output_json(self, data: Any) -> None:
-        """Output data as JSON.
+    def output_json(
+        self,
+        data: Any,
+        *,
+        ok: bool = True,
+        error: BaseException | str | dict[str, Any] | None = None,
+    ) -> None:
+        """Write one raw ``pydrime.cli.v1`` result to stdout.
 
         Args:
-            data: Data to output
+            data: Command result data.
+            ok: Whether the command succeeded.
+            error: Optional structured failure information.
         """
-        json_str = json.dumps(data, indent=2)
-        syntax = Syntax(json_str, "json", theme="monokai", line_numbers=False)
-        self.console.print(syntax)
+        if not self.json_output:
+            self.console.print(Syntax(json.dumps(data, indent=2), "json"))
+            return
+
+        payload: dict[str, Any] = {
+            "schema": "pydrime.cli.v1",
+            "ok": ok,
+            "command": self._command_name(),
+            "context": self.context,
+            "data": data,
+            "warnings": self.warnings,
+        }
+        if not ok:
+            payload["error"] = (
+                error
+                if isinstance(error, dict)
+                else self._error_payload(error or "Operation failed")
+            )
+        self._emit_machine(payload)
 
     def output_table(
         self,
@@ -103,13 +236,7 @@ class OutputFormatter:
         columns: list[str],
         headers: Optional[dict[str, str]] = None,
     ) -> None:
-        """Output data as a table in the specified format.
-
-        Args:
-            data: List of dictionaries containing row data
-            columns: List of column keys to display
-            headers: Optional mapping of column keys to display names
-        """
+        """Output data as a machine result or a human-readable table."""
         if not data:
             if self.json_output:
                 self.output_json([])
@@ -119,141 +246,81 @@ class OutputFormatter:
             self.output_json(data)
             return
 
-        # Text format - simple output
         self._output_text_simple(data)
 
     def _output_text_simple(self, data: list[dict]) -> None:
-        """Output data as simple text (just names, like ls).
-
-        Args:
-            data: List of dictionaries containing row data
-        """
-        # Check if this data has a 'name' field
+        """Format file listings as compact terminal columns."""
         if not data or "name" not in data[0]:
-            # Fall back to simple columnar output
             self._output_text_columns(data)
             return
 
-        # Check if data has multiple important columns beyond typical
-        # file listing columns. For file listings, we typically have:
-        # id, name, type, size, hash
-        # For other data (like workspaces), we have: id, name, role, owner, etc.
         typical_file_keys = {"id", "name", "type", "size", "hash"}
-        actual_keys = set(data[0].keys())
-
-        # If there are keys beyond typical file listing keys, show columns
-        extra_keys = actual_keys - typical_file_keys
-        if extra_keys:
-            # This has non-file-listing columns, show full table
+        if set(data[0].keys()) - typical_file_keys:
             self._output_text_columns(data)
             return
 
-        # Get terminal width for column formatting
         term_width = shutil.get_terminal_size().columns
-
-        # Extract names and apply colors based on type
         names = []
         for row in data:
             name = row.get("name", "")
             file_type = row.get("type", "").lower()
-
-            # Apply colors like ls does
-            if file_type == "folder" or file_type == "directory":
+            if file_type in {"folder", "directory"}:
                 colored_name = f"[bold blue]{name}[/bold blue]"
             elif name.endswith((".py", ".sh", ".exe", ".bat")):
                 colored_name = f"[bold green]{name}[/bold green]"
             else:
                 colored_name = name
-
             names.append(colored_name)
 
-        # Calculate column width based on longest name (without color codes)
         max_len = max(len(row.get("name", "")) for row in data) if data else 0
-        col_width = max_len + 2  # Add padding
-
-        # Calculate number of columns that fit in terminal
+        col_width = max_len + 2
         num_cols = max(1, term_width // col_width)
-
-        # Print names in columns
         output_lines = []
         for i in range(0, len(names), num_cols):
             row_names = names[i : i + num_cols]
-            # Pad each name to column width (need to account for color codes)
             padded = []
             for j, colored_name in enumerate(row_names):
-                # Get the actual name without colors for padding calculation
                 actual_name = data[i + j].get("name", "")
                 padding = " " * (col_width - len(actual_name))
                 padded.append(colored_name + padding)
             output_lines.append("".join(padded))
 
-        # Print all lines at once
         for line in output_lines:
             self.console.print(line.rstrip())
 
     def _output_text_columns(self, data: list[dict]) -> None:
-        """Output data as simple columns (fallback for non-file data).
-
-        Args:
-            data: List of dictionaries containing row data
-        """
+        """Format dictionaries as a simple terminal table."""
         if not data:
             return
 
-        # Get all keys from first row
         keys = list(data[0].keys())
-
-        # Calculate column widths
         widths = {key: len(str(key)) for key in keys}
         for row in data:
             for key in keys:
-                value = str(row.get(key, ""))
-                widths[key] = max(widths[key], len(value))
+                widths[key] = max(widths[key], len(str(row.get(key, ""))))
 
-        # Print header
         header_parts = [str(key).ljust(widths[key]) for key in keys]
         self.console.print("  ".join(header_parts))
-
-        # Print separator
         separator_parts = ["-" * widths[key] for key in keys]
         self.console.print("  ".join(separator_parts))
-
-        # Print rows
         for row in data:
             row_parts = [str(row.get(key, "")).ljust(widths[key]) for key in keys]
             self.console.print("  ".join(row_parts))
 
     def format_size(self, size_bytes: int) -> str:
-        """Format file size in human-readable format.
-
-        Args:
-            size_bytes: Size in bytes
-
-        Returns:
-            Formatted size string
-        """
+        """Format file size in human-readable format."""
         return _format_size(size_bytes)
 
     def progress_message(self, message: str) -> None:
-        """Print a progress message to stderr.
-
-        Args:
-            message: Progress message
-        """
-        if not self.quiet:
+        """Print human progress to stderr."""
+        if not self.quiet and not self.json_output:
             self.console_err.print(f"[blue]{escape(message)}[/blue]")
 
     def print_summary(self, title: str, items: list[tuple[str, str]]) -> None:
-        """Print a summary section.
-
-        Args:
-            title: Summary title
-            items: List of (key, value) tuples
-        """
-        if self.quiet:
+        """Print a human summary panel."""
+        if self.quiet or self.json_output:
             return
 
-        # Create a formatted summary panel
         summary_text = "\n".join(
             [f"[bold]{escape(key)}:[/bold] {escape(value)}" for key, value in items]
         )

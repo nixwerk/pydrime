@@ -8,11 +8,18 @@ import click
 from ..api import DrimeClient
 from ..config import config
 from ..duplicate_finder import DuplicateFileFinder
-from ..exceptions import DrimeAPIError, DrimeNotFoundError
+from ..exceptions import (
+    DrimeAPIError,
+    DrimeInteractionRequiredError,
+    DrimeNotFoundError,
+    DrimePolicyError,
+)
 from ..file_entries_manager import FileEntriesManager
 from ..models import FileEntriesResult, FileEntry, SchemaValidationWarning, UserStatus
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..workspace_utils import format_workspace_display, get_folder_display_name
+from .api_command_helpers import resolve_workspace_id
 from .helpers import scan_directory
 
 
@@ -86,6 +93,7 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
+    root_folder_id = get_root_folder_id(config.execution_policy)
 
     if not config.is_configured() and not api_key:
         out.error("API key not configured.")
@@ -94,25 +102,32 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
 
     # If no folder_identifier is provided or it's "0" or "/", go to root
     if folder_identifier is None or folder_identifier in ("0", "/"):
-        config.save_current_folder(None)
+        config.save_current_folder(root_folder_id)
         out.success("Changed to root directory")
         return
 
     # Handle ".." to navigate to parent folder
     if folder_identifier == "..":
         current_folder = config.get_current_folder()
-        if current_folder is None:
-            # Already at root, do nothing
+        if root_folder_id is not None:
+            current_folder = current_folder or root_folder_id
+        if current_folder is None or current_folder == root_folder_id:
             out.info("Already at root directory")
             return
 
         try:
             client = DrimeClient(api_key=api_key)
-            folder_info = client.get_folder_info(current_folder)
+            workspace_id = config.get_default_workspace() or 0
+            folder_info = client.get_folder_info(
+                current_folder, workspace_id=workspace_id
+            )
             parent_id = folder_info.get("parent_id")
 
             if parent_id is None or parent_id == 0:
-                # Parent is root
+                if root_folder_id is not None:
+                    raise DrimePolicyError(
+                        "Cannot navigate above the configured root folder."
+                    )
                 config.save_current_folder(None)
                 out.success("Changed to root directory")
             else:
@@ -126,10 +141,10 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
     try:
         client = DrimeClient(api_key=api_key)
         current_folder = config.get_current_folder()
-
+        if root_folder_id is not None:
+            current_folder = current_folder or root_folder_id
         # Get default workspace
         workspace_id = config.get_default_workspace() or 0
-
         # Resolve folder identifier (ID or name) to folder ID
         folder_id = client.resolve_folder_identifier(
             identifier=folder_identifier,
@@ -140,8 +155,9 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
             out.info(f"Resolved '{folder_identifier}' to folder ID: {folder_id}")
 
         # Verify the folder exists by trying to list its contents
-        result = client.get_file_entries(parent_ids=[folder_id])
-
+        result = client.get_file_entries(
+            parent_ids=[folder_id], workspace_id=workspace_id
+        )
         # Check if this is a valid folder
         if result is None:
             out.error(f"Folder with ID {folder_id} not found or is not accessible")
@@ -178,9 +194,14 @@ def usage(ctx: Any, workspace: Optional[int]) -> None:
         out.info("Run 'pydrime init' to configure your API key")
         ctx.exit(1)
 
-    workspace_id = workspace
-    if workspace_id is None:
+    if workspace is None:
         workspace_id = config.get_default_workspace() or 0
+    else:
+        try:
+            workspace_id = resolve_workspace_id(workspace)
+        except DrimeAPIError as exc:
+            out.error(str(exc))
+            ctx.exit(1)
     try:
         client = DrimeClient(api_key=api_key)
         result = client.get_space_usage(workspace_id=workspace_id)
@@ -303,7 +324,9 @@ def validate(
         file_manager = FileEntriesManager(client, workspace)
 
         # Get current folder context to determine where to start the search
-        current_folder_id = config.get_current_folder()
+        current_folder_id = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
 
         # Determine the remote folder to validate against
         # If remote_path is specified, find that folder
@@ -593,13 +616,15 @@ def find_duplicates(
 
         # Get workspace ID
         workspace_id = (
-            workspace
-            if workspace is not None
-            else (config.get_default_workspace() or 0)
+            config.get_default_workspace() or 0
+            if workspace is None
+            else resolve_workspace_id(workspace)
         )
 
         # Get current folder context
-        current_folder = config.get_current_folder()
+        current_folder = config.get_current_folder() or get_root_folder_id(
+            config.execution_policy
+        )
 
         # Parse folder ID or name
         folder_id: Optional[int] = None
@@ -630,7 +655,9 @@ def find_duplicates(
             out.info(f"Workspace: {workspace_display}")
 
             if folder_id is not None:
-                folder_display, _ = get_folder_display_name(client, folder_id)
+                folder_display, _ = get_folder_display_name(
+                    client, folder_id, workspace_id
+                )
                 out.info(f"Folder: {folder_display}")
             else:
                 out.info("Folder: Root")
@@ -668,6 +695,15 @@ def find_duplicates(
         # Delete or show only
         if delete:
             # Confirm deletion
+            if out.json_output:
+                out.error(
+                    DrimeInteractionRequiredError(
+                        "Use an explicit confirmation option "
+                        "before deleting duplicates.",
+                        details={"required_option": "--yes"},
+                    )
+                )
+                ctx.exit(1)
             if not out.quiet:
                 out.warning(
                     f"\nAbout to delete {len(entries_to_delete)} duplicate file(s)."

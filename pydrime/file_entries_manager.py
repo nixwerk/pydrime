@@ -6,8 +6,10 @@ from collections.abc import Generator
 from typing import Optional
 
 from .api import DrimeClient
+from .config import config
 from .exceptions import DrimeAPIError
 from .models import FileEntriesResult, FileEntry
+from .policy import get_root_folder_id
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,7 @@ class FileEntriesManager:
         """
         self.client = client
         self.workspace_id = workspace_id
+        self.root_folder_id = get_root_folder_id(config.execution_policy)
         self._cache: dict[str, list[FileEntry]] = {}
         # Cache for resolved folder paths: (base_parent_id, path) -> folder_id
         self._folder_path_cache: dict[tuple[Optional[int], str], int] = {}
@@ -54,7 +57,10 @@ class FileEntriesManager:
         Returns:
             List of all file entries in the folder
         """
-        cache_key = f"folder:{folder_id}:{self.workspace_id}"
+        effective_folder_id = (
+            folder_id if folder_id is not None else self.root_folder_id
+        )
+        cache_key = f"folder:{effective_folder_id}:{self.workspace_id}"
 
         if use_cache and cache_key in self._cache:
             return self._cache[cache_key]
@@ -64,12 +70,11 @@ class FileEntriesManager:
 
         try:
             while True:
-                # To list root directory entries, we need parent_ids=[0]
-                # parent_ids=None returns all entries (no parent filter)
                 if folder_id is not None:
                     parent_ids_param = [folder_id]
+                elif self.root_folder_id is not None:
+                    parent_ids_param = [self.root_folder_id]
                 else:
-                    # Root folder: use parent_id=0 to get only root-level entries
                     parent_ids_param = [0]
                 logger.debug(
                     f"get_all_in_folder: workspace_id={self.workspace_id}, "
@@ -452,6 +457,8 @@ class FileEntriesManager:
             >>> # Creates photos, photos/2024, photos/2024/vacation if needed
             >>> # Returns ID of "vacation" folder
         """
+        if base_parent_id is None:
+            base_parent_id = self.root_folder_id
         if not folder_path or folder_path in (".", "/", ""):
             return base_parent_id
 

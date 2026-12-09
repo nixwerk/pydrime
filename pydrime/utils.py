@@ -17,20 +17,24 @@ if TYPE_CHECKING:
 # =============================================================================
 
 MEBIBYTE: int = 1024 * 1024
-DEFAULT_CHUNK_SIZE_MIB: int = 25
-DEFAULT_MULTIPART_THRESHOLD_MIB: int = 30
+MEBIBYTE: int = 1024 * 1024
+MULTIPART_MIN_BYTES: int = 5_242_880
+DEFAULT_CHUNK_SIZE_MIB: int = 5
+DEFAULT_MULTIPART_THRESHOLD_MIB: int = 5
 MIN_MULTIPART_CHUNK_SIZE_MIB: int = 5
 MAX_MULTIPART_CHUNK_SIZE_MIB: int = 100
 MIN_MULTIPART_THRESHOLD_MIB: int = 1
 MULTIPART_PART_SIGN_BATCH_SIZE: int = 10
-DEFAULT_CHUNK_SIZE: int = DEFAULT_CHUNK_SIZE_MIB * MEBIBYTE
-DEFAULT_MULTIPART_THRESHOLD: int = DEFAULT_MULTIPART_THRESHOLD_MIB * MEBIBYTE
-DEFAULT_ADAPTER_MULTIPART_THRESHOLD: int = 100 * MEBIBYTE
+DEFAULT_CHUNK_SIZE: int = MULTIPART_MIN_BYTES
+DEFAULT_MULTIPART_THRESHOLD: int = MULTIPART_MIN_BYTES
+DEFAULT_ADAPTER_MULTIPART_THRESHOLD: int = DEFAULT_MULTIPART_THRESHOLD
 
 
-def _should_use_multipart(file_size: int, threshold: int) -> bool:
-    """Use multipart only when a file is strictly larger than its threshold."""
-    return file_size > threshold
+def _should_use_multipart(
+    file_size: int, threshold: int = DEFAULT_MULTIPART_THRESHOLD
+) -> bool:
+    """Use multipart when a file meets or exceeds its threshold."""
+    return file_size >= threshold
 
 
 def _validate_multipart_options(chunk_size_mib: int, threshold_mib: int) -> None:

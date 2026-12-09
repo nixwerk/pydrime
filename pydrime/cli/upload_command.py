@@ -19,6 +19,7 @@ from ..config import config
 from ..duplicate_handler import DuplicateHandler
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
+from ..policy import get_root_folder_id
 from ..upload_preview import display_upload_preview
 from ..utils import (
     DEFAULT_CHUNK_SIZE_MIB,
@@ -29,6 +30,7 @@ from ..utils import (
 from ..validation import validate_cloud_files, validate_single_file
 from ..workspace_utils import format_workspace_display, get_folder_display_name
 from .adapters import _DrimeClientAdapter, create_entries_manager_factory
+from .api_command_helpers import resolve_workspace_id
 from .helpers import scan_directory
 
 
@@ -96,6 +98,12 @@ from .helpers import scan_directory
     is_flag=True,
     help="Validate cloud files after upload (check file size and users field)",
 )
+@click.option(
+    "--sha256",
+    "calculate_sha256",
+    is_flag=True,
+    help="Calculate and preserve a SHA-256 content hash during upload",
+)
 @click.pass_context
 def upload(
     ctx: Any,
@@ -111,6 +119,7 @@ def upload(
     multipart_threshold: int,
     start_delay: float,
     validate: bool,
+    calculate_sha256: bool,
 ) -> None:
     """Upload a file or directory to Drime Cloud.
 
@@ -155,12 +164,25 @@ def upload(
     # Use default workspace if none specified
     if workspace is None:
         workspace = config.get_default_workspace() or 0
+    else:
+        try:
+            workspace = resolve_workspace_id(workspace)
+        except DrimeAPIError as exc:
+            out.error(str(exc))
+            ctx.exit(1)
+    out.set_context(workspace_id=workspace)
 
     # Initialize client early to check parent folder context
     client = DrimeClient(api_key=api_key)
 
     # Get current folder context for display
-    current_folder_id = config.get_current_folder()
+    current_folder_id = config.get_current_folder() or get_root_folder_id(
+        config.execution_policy
+    )
+    out.set_context(
+        workspace_id=workspace,
+        root_folder_id=get_root_folder_id(config.execution_policy),
+    )
     current_folder_name = None
 
     if not out.quiet:
@@ -170,7 +192,7 @@ def upload(
 
         # Show parent folder information
         folder_display, current_folder_name = get_folder_display_name(
-            client, current_folder_id
+            client, current_folder_id, workspace
         )
         out.info(f"Parent folder: {folder_display}")
 
@@ -202,6 +224,7 @@ def upload(
             multipart_threshold_bytes=multipart_threshold_bytes,
             out=out,
             validate=validate,
+            calculate_sha256=calculate_sha256,
         )
         return
 
@@ -221,11 +244,12 @@ def upload(
 
     if not files_to_upload:
         out.warning("No files found to upload.")
+        if out.json_output:
+            out.output_json({"success": 0, "failed": 0, "skipped": 0})
         return
 
     if dry_run:
-        # Use the display_upload_preview function
-        display_upload_preview(
+        preview = display_upload_preview(
             out,
             client,
             files_to_upload,
@@ -234,7 +258,10 @@ def upload(
             current_folder_name,
             is_dry_run=True,
         )
-        out.warning("Dry run mode - no files were uploaded.")
+        if out.json_output:
+            out.output_json({"dry_run": True, "preview": preview})
+        else:
+            out.warning("Dry run mode - no files were uploaded.")
         return
 
     # Display summary for actual upload (using same preview function)
@@ -284,7 +311,11 @@ def upload(
             effective_remote_path = source_path.name
 
         # Wrap client in adapter for syncengine compatibility
-        adapted_client = _DrimeClientAdapter(client, workspace_id=workspace)
+        adapted_client = _DrimeClientAdapter(
+            client,
+            workspace_id=workspace,
+            calculate_sha256=calculate_sha256,
+        )
 
         # Create sync pair for upload
         # Try with parent_id first (syncengine >= 0.2.2)
@@ -312,7 +343,7 @@ def upload(
 
         # Create progress tracker if progress display is enabled
         progress_display: Any = None
-        if no_progress or out.quiet:
+        if no_progress or out.quiet or out.json_output:
             tracker = None
             engine_out = OutputFormatter(json_output=out.json_output, quiet=True)
         elif simple_progress:
@@ -379,28 +410,7 @@ def upload(
         # by the cloud service during upload. No need to delete old entries.
 
         # Show summary
-        if out.json_output:
-            out.output_json(
-                {
-                    "success": stats["uploads"],
-                    "failed": stats["errors"],
-                    "skipped": stats["skips"],
-                }
-            )
-        else:
-            if engine_out.quiet:
-                # Engine didn't show summary, show it here
-                summary_items = [
-                    ("Successfully uploaded", f"{stats['uploads']} files"),
-                ]
-                if stats["skips"] > 0:
-                    summary_items.append(("Skipped", f"{stats['skips']} files"))
-                if stats["errors"] > 0:
-                    summary_items.append(("Failed", f"{stats['errors']} files"))
-
-                out.print_summary("Upload Complete", summary_items)
-
-        # Run validation if requested
+        validation_result = None
         if validate:
             validation_result = validate_cloud_files(
                 client=client,
@@ -409,26 +419,55 @@ def upload(
                 remote_path=effective_remote_path,
                 workspace_id=workspace,
             )
-            if out.json_output:
-                out.output_json(
-                    {
-                        "success": stats["uploads"],
-                        "failed": stats["errors"],
-                        "skipped": stats["skips"],
-                        "validation": validation_result,
-                    }
-                )
-            if validation_result.get("has_issues", False):
-                ctx.exit(1)
 
-        if stats["errors"] > 0:
+        upload_failed = stats["errors"] > 0
+        validation_failed = bool(
+            validation_result and validation_result.get("has_issues", False)
+        )
+        if out.json_output:
+            result = {
+                "success": stats["uploads"],
+                "failed": stats["errors"],
+                "skipped": stats["skips"],
+            }
+            error = None
+            if validation_result is not None:
+                result["validation"] = validation_result
+            if upload_failed:
+                error = {
+                    "code": "upload_failed",
+                    "message": f"{stats['errors']} file(s) failed to upload.",
+                    "details": {"failed": stats["errors"]},
+                }
+            elif validation_failed:
+                error = {
+                    "code": "validation_failed",
+                    "message": "Uploaded files did not pass validation.",
+                    "details": validation_result,
+                }
+            out.output_json(
+                result,
+                ok=not (upload_failed or validation_failed),
+                error=error,
+            )
+        elif engine_out.quiet:
+            summary_items = [("Successfully uploaded", f"{stats['uploads']} files")]
+            if stats["skips"] > 0:
+                summary_items.append(("Skipped", f"{stats['skips']} files"))
+            if stats["errors"] > 0:
+                summary_items.append(("Failed", f"{stats['errors']} files"))
+            out.print_summary("Upload Complete", summary_items)
+
+        if upload_failed or validation_failed:
             ctx.exit(1)
-
     except KeyboardInterrupt:
-        out.warning("\nUpload cancelled by user")
-        ctx.exit(130)  # Standard exit code for SIGINT
-    except DrimeAPIError as e:
-        out.error(f"API error: {e}")
+        if out.json_output:
+            out.error("Upload cancelled by user")
+        else:
+            out.warning("\nUpload cancelled by user")
+        ctx.exit(130)
+    except DrimeAPIError as exc:
+        out.error(exc)
         ctx.exit(1)
 
 
@@ -447,6 +486,7 @@ def _upload_single_file(
     multipart_threshold_bytes: int,
     out: OutputFormatter,
     validate: bool = False,
+    calculate_sha256: bool = False,
 ) -> None:
     """Handle single file upload (not using sync engine).
 
@@ -457,7 +497,7 @@ def _upload_single_file(
     files_to_upload = [(source_path, remote_path or source_path.name)]
 
     if dry_run:
-        display_upload_preview(
+        preview = display_upload_preview(
             out,
             client,
             files_to_upload,
@@ -466,7 +506,10 @@ def _upload_single_file(
             current_folder_name,
             is_dry_run=True,
         )
-        out.warning("Dry run mode - no files were uploaded.")
+        if out.json_output:
+            out.output_json({"dry_run": True, "preview": preview})
+        else:
+            out.warning("Dry run mode - no files were uploaded.")
         return
 
     # Display summary for actual upload
@@ -503,7 +546,7 @@ def _upload_single_file(
         upload_path = dup_handler.apply_renames(rel_path)
 
         # Create progress display for single file
-        if not no_progress and not out.quiet:
+        if not no_progress and not out.quiet and not out.json_output:
             progress_display = Progress(
                 "[progress.description]{task.description}",
                 BarColumn(),
@@ -553,6 +596,7 @@ def _upload_single_file(
                 progress_callback=progress_callback_fn,
                 chunk_size=chunk_size_bytes,
                 use_multipart_threshold=multipart_threshold_bytes,
+                calculate_sha256=calculate_sha256,
             )
 
             # Show summary
@@ -573,7 +617,7 @@ def _upload_single_file(
                     "skipped": 0,
                     "files": uploaded_files,
                 }
-                # Add validation if requested
+                validation_result = None
                 if validate:
                     validation_result = validate_single_file(
                         client=client,
@@ -583,14 +627,23 @@ def _upload_single_file(
                         workspace_id=workspace,
                     )
                     json_result["validation"] = validation_result
-                    if validation_result.get("has_issues", False):
-                        ctx.exit(1)
-                out.output_json(json_result)
+                validation_failed = bool(
+                    validation_result and validation_result.get("has_issues", False)
+                )
+                error = None
+                if validation_failed:
+                    error = {
+                        "code": "validation_failed",
+                        "message": "Uploaded file did not pass validation.",
+                        "details": validation_result,
+                    }
+                out.output_json(json_result, ok=not validation_failed, error=error)
+                if validation_failed:
+                    ctx.exit(1)
             else:
                 out.print_summary(
                     "Upload Complete", [("Successfully uploaded", "1 file")]
                 )
-                # Run validation if requested
                 if validate:
                     validation_result = validate_single_file(
                         client=client,
@@ -607,8 +660,11 @@ def _upload_single_file(
                 progress_display.stop()
 
     except KeyboardInterrupt:
-        out.warning("\nUpload cancelled by user")
+        if out.json_output:
+            out.error("Upload cancelled by user")
+        else:
+            out.warning("\nUpload cancelled by user")
         ctx.exit(130)
-    except DrimeAPIError as e:
-        out.error(f"API error: {e}")
+    except DrimeAPIError as exc:
+        out.error(exc)
         ctx.exit(1)

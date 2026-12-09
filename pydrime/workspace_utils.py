@@ -1,9 +1,10 @@
 """Workspace resolution and display utilities."""
 
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 from .api import DrimeClient
-from .exceptions import DrimeAPIError
+from .exceptions import DrimeAPIError, DrimePolicyError
+from .policy import ExecutionPolicy
 
 
 def _workspace_rows(result: Any) -> list[dict[str, Any]]:
@@ -27,8 +28,9 @@ def _workspace_id(value: Any) -> int | None:
 
 def resolve_workspace_identifier(
     client: DrimeClient,
-    identifier: Union[int, str, None],
-    default_workspace: Optional[int] = None,
+    identifier: int | str | None,
+    default_workspace: int | None = None,
+    policy: ExecutionPolicy | None = None,
 ) -> int:
     """Resolve a workspace identifier (ID, name, or None) to an integer ID.
 
@@ -40,6 +42,8 @@ def resolve_workspace_identifier(
         Workspace ID, workspace name, or ``None`` to use the default.
     default_workspace : int, optional
         ID to use when ``identifier`` is ``None``. Defaults to personal storage.
+    policy : ExecutionPolicy, optional
+        Active profile policy used to assert the selected workspace.
 
     Returns
     -------
@@ -51,14 +55,17 @@ def resolve_workspace_identifier(
     ValueError
         If the identifier is invalid, no matching workspace exists, or its name
         is ambiguous.
+    DrimePolicyError
+        If the selected workspace violates the active profile.
     """
     if identifier is None:
-        return default_workspace if default_workspace is not None else 0
+        workspace_id = default_workspace if default_workspace is not None else 0
+        return policy.resolve_workspace(workspace_id) if policy else workspace_id
 
     workspace_id = _workspace_id(identifier)
     if isinstance(identifier, int):
         if workspace_id is not None:
-            return workspace_id
+            return policy.resolve_workspace(workspace_id) if policy else workspace_id
         raise ValueError("Workspace ID must be a non-negative integer")
     if not isinstance(identifier, str):
         raise ValueError("Workspace identifier must be an ID or name")
@@ -67,7 +74,13 @@ def resolve_workspace_identifier(
     if not identifier:
         raise ValueError("Workspace name must not be empty")
     if identifier.isdecimal():
-        return int(identifier)
+        workspace_id = int(identifier)
+        return policy.resolve_workspace(workspace_id) if policy else workspace_id
+    if policy and policy.locked:
+        raise DrimePolicyError(
+            "A locked profile requires its pinned workspace ID, not a name lookup.",
+            details={"profile": policy.profile_name},
+        )
 
     matches: list[tuple[int, str]] = []
     for workspace in _workspace_rows(client.get_workspaces()):
@@ -87,7 +100,8 @@ def resolve_workspace_identifier(
             f"Workspace name '{identifier}' is ambiguous; use an ID instead: {ids}"
         )
     if matches:
-        return matches[0][0]
+        workspace_id = matches[0][0]
+        return policy.resolve_workspace(workspace_id) if policy else workspace_id
 
     raise ValueError(
         f"Workspace '{identifier}' not found. "
@@ -144,22 +158,16 @@ def format_workspace_display(
 
 
 def get_folder_display_name(
-    client: DrimeClient, folder_id: Optional[int]
-) -> tuple[str, Optional[str]]:
-    """Get folder display name for output.
-
-    Args:
-        client: Drime API client
-        folder_id: Folder ID or None for root
-
-    Returns:
-        Tuple of (display_string, folder_name)
-    """
+    client: DrimeClient,
+    folder_id: int | None,
+    workspace_id: int = 0,
+) -> tuple[str, str | None]:
+    """Get folder display name for output in a workspace."""
     if folder_id is None:
         return ("/ (Root, ID: 0)", None)
 
     try:
-        folder_info = client.get_folder_info(folder_id)
+        folder_info = client.get_folder_info(folder_id, workspace_id=workspace_id)
         folder_name = folder_info.get("name")
         return (f"/{folder_name} (ID: {folder_id})", folder_name)
     except DrimeAPIError:
