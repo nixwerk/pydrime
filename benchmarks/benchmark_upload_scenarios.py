@@ -231,7 +231,7 @@ def test_existing_folder_structure(client: DrimeClient, workspace_id: int) -> di
         try:
             client.delete_file_entries([setup_file_id], delete_forever=True)
         except Exception:
-            pass
+            logger.exception("Failed to clean up uploaded file %s", setup_file_id)
 
     cleanup_file(temp_file)
     return results
@@ -615,7 +615,7 @@ def test_duplicate_replace(client: DrimeClient, workspace_id: int) -> dict:
             try:
                 client.delete_file_entries([file_id1], delete_forever=True)
             except Exception:
-                pass
+                logger.exception("Failed to clean up uploaded file %s", file_id1)
 
     cleanup_file(temp_file)
     cleanup_file(temp_file2)
@@ -692,7 +692,7 @@ def test_duplicate_in_subfolder(client: DrimeClient, workspace_id: int) -> dict:
             try:
                 client.delete_file_entries([file_id1], delete_forever=True)
             except Exception:
-                pass
+                logger.exception("Failed to clean up uploaded file %s", file_id1)
 
     cleanup_file(temp_file2)
     return results

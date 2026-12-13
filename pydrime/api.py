@@ -1285,6 +1285,7 @@ class DrimeClient(SharingMixin):
             try:
                 mime_type = magic.from_file(str(file_path), mime=True)
             except Exception:
+                logger.exception("Could not detect MIME type with python-magic")
                 mime_type = None
         except ImportError:
             # python-magic not installed, skip

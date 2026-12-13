@@ -275,7 +275,7 @@ def test_unicode_folder_pairs(client: DrimeClient, workspace_id: int) -> dict:
                 try:
                     client.delete_file_entries([file_id], delete_forever=True)
                 except Exception:
-                    pass
+                    logger.exception("Failed to clean up uploaded file %s", file_id)
 
         time.sleep(0.5)
 
@@ -393,7 +393,7 @@ def test_same_folder_nfc_nfd(client: DrimeClient, workspace_id: int) -> dict:
                 try:
                     client.delete_file_entries([file_id], delete_forever=True)
                 except Exception:
-                    pass
+                    logger.exception("Failed to clean up uploaded file %s", file_id)
 
         time.sleep(0.5)
 
@@ -505,7 +505,7 @@ def test_ascii_vs_lookalike(client: DrimeClient, workspace_id: int) -> dict:
                 try:
                     client.delete_file_entries([file_id], delete_forever=True)
                 except Exception:
-                    pass
+                    logger.exception("Failed to clean up uploaded file %s", file_id)
 
         time.sleep(0.3)
 
@@ -612,7 +612,7 @@ def test_list_after_upload(client: DrimeClient, workspace_id: int) -> dict:
             try:
                 client.delete_file_entries([file_id], delete_forever=True)
             except Exception:
-                pass
+                logger.exception("Failed to clean up uploaded file %s", file_id)
 
     cleanup_file(temp_file)
     return results

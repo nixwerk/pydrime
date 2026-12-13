@@ -439,7 +439,7 @@ def test_upload_to_folder_depth(
             try:
                 client.delete_file_entries([file_id], delete_forever=True)
             except Exception:
-                pass
+                logger.exception("Failed to clean up uploaded file %s", file_id)
 
 
 def test_upload_replace(
@@ -580,7 +580,7 @@ def test_upload_replace(
                 try:
                     client.delete_file_entries([fid], delete_forever=True)
                 except Exception:
-                    pass
+                    logger.exception("Failed to clean up uploaded file %s", fid)
 
 
 def test_full_cycle(

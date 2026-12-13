@@ -984,7 +984,7 @@ def main():
             if client is not None:
                 cleanup_remote_folder(client, remote_folder, workspace_id)
         except Exception:
-            pass
+            logger.exception("Failed to clean up remote benchmark folder")
         sys.exit(1)
     finally:
         # Clean up local files

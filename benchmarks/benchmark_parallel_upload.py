@@ -971,7 +971,7 @@ def main():  # noqa: C901
             if client is not None and not args.no_cleanup:
                 cleanup_remote_folder(client, remote_folder, workspace_id)
         except Exception:
-            pass
+            logger.exception("Failed to clean up remote benchmark folder")
         sys.exit(1)
     finally:
         # Clean up local files

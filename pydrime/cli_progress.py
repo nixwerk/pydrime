@@ -6,6 +6,7 @@ the SyncProgressTracker from the sync engine.
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any
 
@@ -32,6 +33,8 @@ from typing_extensions import Self
 
 from .file_entries_manager import FileEntriesManager
 from .output import OutputFormatter
+
+logger = logging.getLogger(__name__)
 
 
 def _format_size(size_bytes: int) -> str:
@@ -499,7 +502,7 @@ def _show_remote_status_before_sync(
                         effective_remote_name, storage_id=pair.storage_id
                     )
                 except Exception:
-                    pass
+                    logger.exception("Could not resolve remote sync folder")
             else:
                 # Simple folder name
                 folder_entry = manager.find_folder_by_name(
@@ -542,5 +545,6 @@ def _show_remote_status_before_sync(
         out.print("")  # Empty line before progress bar
 
     except Exception as e:
+        logger.exception("Could not check remote sync status")
         # Don't fail the sync if we can't show status
         out.warning(f"Could not check remote status: {e}")
