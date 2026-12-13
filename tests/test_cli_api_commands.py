@@ -143,7 +143,7 @@ def test_workspace_files_and_usage_use_workspace_context(runner, api_client):
 
 def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
     api_client.update_file_entry.return_value = {"id": 10, "name": "renamed"}
-    result = runner.invoke(main, ["--json", "file-update", "10", "--name", "renamed"])
+    result = runner.invoke(main, ["--json", "update-entry", "10", "--name", "renamed"])
     assert result.exit_code == 0
     api_client.update_file_entry.assert_called_once_with(
         10, name="renamed", description=None, workspace_id=9
@@ -350,7 +350,7 @@ def test_remaining_file_api_commands(runner, api_client):
     api_client.get_available_name.return_value = "report (1).pdf"
     result = runner.invoke(
         main,
-        ["--json", "available-name", "report.pdf", "--parent", "20"],
+        ["--json", "folder", "available-name", "report.pdf", "--parent", "20"],
     )
     assert result.exit_code == 0
     assert '"name": "report (1).pdf"' in result.output
@@ -472,3 +472,71 @@ def test_verify_integrity_reports_local_file_error(
     assert result.exit_code == 1
     assert "read failed" in result.output
     api_client.verify_file_integrity.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("options", "name", "description"),
+    [
+        (["--name", "renamed"], "renamed", None),
+        (["--description", "updated"], None, "updated"),
+        (["--name", "renamed", "--description", "updated"], "renamed", "updated"),
+    ],
+)
+def test_update_entry_field_combinations(
+    runner, api_client, options, name, description
+):
+    api_client.update_file_entry.return_value = {"id": 10}
+
+    result = runner.invoke(main, ["--json", "update-entry", "10", *options])
+
+    assert result.exit_code == 0
+    api_client.update_file_entry.assert_called_once_with(
+        10, name=name, description=description, workspace_id=9
+    )
+    assert json.loads(result.output)["ok"] is True
+
+
+def test_update_entry_resolves_name_identifier(runner, api_client):
+    api_client.resolve_entry_identifier.return_value = 10
+    api_client.update_file_entry.return_value = {"id": 10}
+
+    with (
+        patch(
+            "pydrime.cli.files_api_commands.config.get_current_folder", return_value=42
+        ),
+        patch("pydrime.cli.files_api_commands.get_root_folder_id", return_value=None),
+    ):
+        result = runner.invoke(
+            main,
+            ["--json", "update-entry", "report.txt", "--description", "Updated"],
+        )
+
+    assert result.exit_code == 0
+    api_client.resolve_entry_identifier.assert_called_once_with(
+        identifier="report.txt", parent_id=42, workspace_id=9
+    )
+    api_client.update_file_entry.assert_called_once_with(
+        10, name=None, description="Updated", workspace_id=9
+    )
+
+
+def test_update_entry_requires_an_update_field(runner, api_client):
+    result = runner.invoke(main, ["update-entry", "10"])
+
+    assert result.exit_code == 2
+    assert "Provide at least one of --name or --description" in result.output
+    api_client.update_file_entry.assert_not_called()
+
+
+def test_update_entry_api_error_uses_json_error_envelope(runner, api_client):
+    api_client.update_file_entry.side_effect = DrimeAPIError("Access denied")
+
+    result = runner.invoke(
+        main,
+        ["--json", "update-entry", "10", "--description", "Updated"],
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["error"]["message"] == "Access denied"

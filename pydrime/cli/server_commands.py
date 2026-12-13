@@ -1,7 +1,9 @@
 """Server commands for running storage protocol servers backed by Drime Cloud."""
 
+from __future__ import annotations
+
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -9,7 +11,7 @@ from ..api import DrimeClient
 from ..auth import require_api_key
 from ..exceptions import DrimeAPIError
 from ..output import OutputFormatter
-from .api_command_helpers import resolve_workspace_id
+from .api_command_helpers import reject_json_mode, resolve_workspace_id
 from .helpers import _load_htpasswd_for_server
 
 
@@ -82,18 +84,18 @@ def restic(
     ctx: Any,
     listen: str,
     no_auth: bool,
-    htpasswd_file: Optional[str],
+    htpasswd_file: str | None,
     tls: bool,
-    tls_cert: Optional[str],
-    tls_key: Optional[str],
+    tls_cert: str | None,
+    tls_key: str | None,
     append_only: bool,
     private_repos: bool,
     debug: bool,
-    log: Optional[str],
+    log: str | None,
     prometheus: bool,
     prometheus_no_auth: bool,
     no_verify_upload: bool,
-    workspace: Optional[int],
+    workspace: int | None,
 ) -> None:
     """Start a restic REST server backed by Drime Cloud.
 
@@ -125,6 +127,7 @@ def restic(
             Start server with TLS/HTTPS support
     """
     out: OutputFormatter = ctx.obj["out"]
+    reject_json_mode(ctx, out, "it is a long-running server process")
 
     # Check if pyrestserver is installed
     try:
@@ -212,8 +215,8 @@ def restic(
             port = 8000
 
     # Setup TLS paths
-    ssl_cert_path: Optional[str] = None
-    ssl_key_path: Optional[str] = None
+    ssl_cert_path: str | None = None
+    ssl_key_path: str | None = None
 
     if tls:
         if tls_cert and tls_key:
@@ -232,8 +235,8 @@ def restic(
             )
 
     # Setup authentication
-    username: Optional[str] = None
-    password: Optional[str] = None
+    username: str | None = None
+    password: str | None = None
 
     if htpasswd_file and not no_auth:
         # Load htpasswd file
@@ -335,8 +338,8 @@ def s3(
     secret_access_key: str,
     region: str,
     no_auth: bool,
-    workspace: Optional[int],
-    root_folder: Optional[str],
+    workspace: int | None,
+    root_folder: str | None,
     debug: bool,
 ) -> None:
     """Start an S3-compatible server backed by Drime Cloud.
@@ -366,6 +369,7 @@ def s3(
             Use specific workspace instead of default
     """
     out: OutputFormatter = ctx.obj["out"]
+    reject_json_mode(ctx, out, "it is a long-running server process")
 
     # Check if pys3local is installed
     try:
@@ -570,15 +574,15 @@ def webdav(
     ctx: Any,
     host: str,
     port: int,
-    username: Optional[str],
-    password: Optional[str],
+    username: str | None,
+    password: str | None,
     no_auth: bool,
     readonly: bool,
-    workspace: Optional[int],
+    workspace: int | None,
     cache_ttl: float,
     max_file_size: int,
-    ssl_cert: Optional[str],
-    ssl_key: Optional[str],
+    ssl_cert: str | None,
+    ssl_key: str | None,
     verbose: int,
 ) -> None:
     """Start a WebDAV server backed by Drime Cloud.
@@ -611,6 +615,7 @@ def webdav(
             Start with HTTPS support
     """
     out: OutputFormatter = ctx.obj["out"]
+    reject_json_mode(ctx, out, "it is a long-running server process")
 
     # Check if pywebdavserver is installed
     try:

@@ -15,53 +15,167 @@ class CommandRequirements:
     drime_scopes: frozenset[str]
     policy_actions: frozenset[Action]
     global_view: bool = False
+    workspace_discovery: bool = False
 
 
+_NONE = CommandRequirements(frozenset(), frozenset())
+_USER_READ = CommandRequirements(frozenset(), frozenset({Action.READ}))
+_FILE_READ = CommandRequirements(frozenset({"files.read"}), frozenset({Action.READ}))
+_FOLDER_READ = CommandRequirements(
+    frozenset({"folders.read"}), frozenset({Action.READ})
+)
+_ENTRY_READ = CommandRequirements(
+    frozenset({"files.read", "folders.read"}), frozenset({Action.READ})
+)
+_FILE_WRITE = CommandRequirements(frozenset({"files.write"}), frozenset({Action.WRITE}))
+_FOLDER_WRITE = CommandRequirements(
+    frozenset({"folders.write"}), frozenset({Action.MKDIR})
+)
+_ENTRY_WRITE = CommandRequirements(
+    frozenset({"files.write", "folders.write"}), frozenset({Action.WRITE})
+)
+_ENTRY_RENAME = CommandRequirements(
+    frozenset({"files.read", "folders.read", "files.write", "folders.write"}),
+    frozenset({Action.READ, Action.RENAME}),
+)
+_ENTRY_MOVE = CommandRequirements(
+    frozenset({"files.read", "folders.read", "files.write", "folders.write"}),
+    frozenset({Action.READ, Action.MOVE}),
+)
+_ENTRY_DELETE = CommandRequirements(
+    frozenset({"files.read", "folders.read", "files.write", "folders.write"}),
+    frozenset({Action.READ, Action.DELETE, Action.DELETE_FOREVER}),
+)
+_WORKSPACE_READ = CommandRequirements(
+    frozenset({"workspaces.read"}), frozenset({Action.READ})
+)
+_WORKSPACE_DISCOVERY = CommandRequirements(
+    frozenset({"workspaces.read"}),
+    frozenset({Action.GLOBAL_VIEW}),
+    workspace_discovery=True,
+)
+_WORKSPACE_GLOBAL_READ = CommandRequirements(
+    frozenset({"workspaces.read"}),
+    frozenset({Action.GLOBAL_VIEW}),
+    global_view=True,
+)
+_GLOBAL_FILE_READ = CommandRequirements(
+    frozenset({"files.read", "folders.read"}),
+    frozenset({Action.GLOBAL_VIEW}),
+    global_view=True,
+)
+
+# Keys are executable Click leaf paths, serialized with spaces between groups.
 COMMAND_REQUIREMENTS: dict[str, CommandRequirements] = {
-    "whoami": CommandRequirements(frozenset(), frozenset()),
-    "ls": CommandRequirements(
-        frozenset({"files.read", "folders.read"}), frozenset({Action.READ})
-    ),
-    "read": CommandRequirements(frozenset({"files.read"}), frozenset({Action.READ})),
-    "stat": CommandRequirements(frozenset({"files.read"}), frozenset({Action.READ})),
-    "download": CommandRequirements(
-        frozenset({"files.read", "folders.read"}), frozenset({Action.READ})
-    ),
-    "upload": CommandRequirements(
-        frozenset({"files.write", "folders.write"}), frozenset({Action.WRITE})
-    ),
-    "mkdir": CommandRequirements(
-        frozenset({"folders.write"}), frozenset({Action.MKDIR})
-    ),
-    "rename": CommandRequirements(
-        frozenset({"files.write"}), frozenset({Action.RENAME})
-    ),
-    "move": CommandRequirements(
-        frozenset({"files.write", "folders.write"}), frozenset({Action.MOVE})
-    ),
-    "delete": CommandRequirements(
-        frozenset({"files.write"}), frozenset({Action.DELETE})
-    ),
-    "share": CommandRequirements(
-        frozenset({"sharing.write"}), frozenset({Action.SHARE})
-    ),
-    "workspace list/show/stats": CommandRequirements(
-        frozenset({"workspaces.read"}),
-        frozenset({Action.READ}),
-        global_view=True,
-    ),
-    "workspace create/update/delete": CommandRequirements(
-        frozenset({"workspaces.write"}), frozenset({Action.WORKSPACE_ADMIN})
-    ),
+    "whoami": _USER_READ,
+    "status": _USER_READ,
     "usage": CommandRequirements(
-        frozenset({"analytics.read"}), frozenset({Action.GLOBAL_VIEW}), global_view=True
-    ),
-    "notifications": CommandRequirements(
-        frozenset({"notifications.read"}),
+        frozenset({"analytics.read"}),
         frozenset({Action.GLOBAL_VIEW}),
         global_view=True,
     ),
-    "vault": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "capabilities": _NONE,
+    "cd": _FOLDER_READ,
+    "pwd": _FOLDER_READ,
+    "ls": _ENTRY_READ,
+    "du": _ENTRY_READ,
+    "stat": _ENTRY_READ,
+    "recent": _GLOBAL_FILE_READ,
+    "trash": _GLOBAL_FILE_READ,
+    "starred": _GLOBAL_FILE_READ,
+    "file cat": _FILE_READ,
+    "file head": _FILE_READ,
+    "file tail": _FILE_READ,
+    "file hash-check": _FILE_READ,
+    "file verify-integrity": _FILE_READ,
+    "file metadata": _FILE_WRITE,
+    "file tags": _FILE_READ,
+    "file backups": _FILE_READ,
+    "file convert": CommandRequirements(
+        frozenset({"files.read", "files.write"}), frozenset({Action.WRITE})
+    ),
+    "file extract": CommandRequirements(
+        frozenset({"files.read", "files.write", "folders.write"}),
+        frozenset({Action.WRITE}),
+    ),
+    "file duplicates": CommandRequirements(
+        frozenset({"files.read", "folders.read", "files.write"}),
+        frozenset({Action.READ, Action.DELETE}),
+    ),
+    "folder list": _FOLDER_READ,
+    "folder count": _ENTRY_READ,
+    "folder path": _FOLDER_READ,
+    "folder available-name": CommandRequirements(
+        frozenset({"files.write", "folders.write"}), frozenset({Action.WRITE})
+    ),
+    "workspace list": _WORKSPACE_DISCOVERY,
+    "workspace show": _WORKSPACE_READ,
+    "workspace create": CommandRequirements(
+        frozenset({"workspaces.write"}), frozenset({Action.WORKSPACE_ADMIN})
+    ),
+    "workspace rename": CommandRequirements(
+        frozenset({"workspaces.write"}), frozenset({Action.WORKSPACE_ADMIN})
+    ),
+    "workspace delete": CommandRequirements(
+        frozenset({"workspaces.write"}), frozenset({Action.WORKSPACE_ADMIN})
+    ),
+    "workspace avatar": CommandRequirements(
+        frozenset({"workspaces.write"}), frozenset({Action.WORKSPACE_ADMIN})
+    ),
+    "workspace roles": _WORKSPACE_DISCOVERY,
+    "workspace stats": _WORKSPACE_GLOBAL_READ,
+    "notifications": CommandRequirements(
+        frozenset({"notifications.read"}), frozenset({Action.READ})
+    ),
+    "mkdir": _FOLDER_WRITE,
+    "rename": _ENTRY_RENAME,
+    "rm": _ENTRY_DELETE,
+    "share": CommandRequirements(
+        frozenset({"files.read", "folders.read", "sharing.write"}),
+        frozenset({Action.READ, Action.SHARE}),
+    ),
+    "update-entry": _ENTRY_RENAME,
+    "mv": _ENTRY_MOVE,
+    "cp": CommandRequirements(
+        frozenset({"files.read", "folders.read", "files.write", "folders.write"}),
+        frozenset({Action.READ, Action.WRITE}),
+    ),
+    "restore": _ENTRY_WRITE,
+    "upload": CommandRequirements(
+        frozenset({"files.read", "folders.read", "files.write", "folders.write"}),
+        frozenset({Action.READ, Action.WRITE, Action.MKDIR}),
+    ),
+    "download": _ENTRY_READ,
+    "sync": CommandRequirements(
+        frozenset({"files.read", "files.write", "folders.read", "folders.write"}),
+        frozenset(
+            {Action.READ, Action.WRITE, Action.MKDIR, Action.MOVE, Action.DELETE}
+        ),
+    ),
+    "validate": _ENTRY_READ,
+    "vault sync": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault unlock": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault lock": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault show": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault ls": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault download": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault upload": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+    "vault rm": CommandRequirements(frozenset(), frozenset({Action.VAULT})),
+}
+
+# These leaves do not have one finite Drime scope/action contract. Reasons are
+# included in the capability report so callers do not mistake omission for support.
+CAPABILITY_EXEMPT_COMMANDS: dict[str, str] = {
+    "init": "Interactive credential setup is outside the runtime capability contract.",
+    "profile create": "Local profile configuration does not call Drime APIs.",
+    "profile list": "Local profile inspection does not call Drime APIs.",
+    "profile show": "Local profile inspection does not call Drime APIs.",
+    "profile use": "Selecting a local profile does not call Drime APIs.",
+    "auth status": "Local credential-source inspection does not call Drime APIs.",
+    "workspace use": "Selecting the default workspace is a local configuration change.",
+    "server restic": "Protocol server; requirements are operation-dependent.",
+    "server s3": "Protocol server; requirements are operation-dependent.",
+    "server webdav": "Protocol server; requirements are operation-dependent.",
 }
 
 
@@ -75,6 +189,13 @@ def build_capabilities(context: ExecutionContext) -> dict[str, Any]:
                 action.value for action in requirements.policy_actions
             ),
             "global_view": requirements.global_view,
+            "workspace_discovery": requirements.workspace_discovery,
+            "allowed": all(
+                policy.allows(action) for action in requirements.policy_actions
+            )
+            and (
+                not requirements.workspace_discovery or policy.allow_workspace_discovery
+            ),
         }
         for name, requirements in COMMAND_REQUIREMENTS.items()
     }
@@ -93,4 +214,5 @@ def build_capabilities(context: ExecutionContext) -> dict[str, Any]:
         "workspace_discovery": policy.allow_workspace_discovery,
         "global_views": policy.allow_global_views,
         "commands": commands,
+        "command_exemptions": dict(CAPABILITY_EXEMPT_COMMANDS),
     }

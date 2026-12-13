@@ -25,6 +25,11 @@ Options:
 * ``--version`` - Show the version and exit
 * ``--help`` - Show this message and exit
 
+``--json`` produces structured output for supported commands. It is rejected for
+``vault lock`` and ``vault unlock`` because stdout is a shell protocol, and for
+long-running ``server restic``, ``server s3``, and ``server webdav`` commands. Their
+startup and stream output is not a JSON response.
+
 Commands
 --------
 
@@ -1612,14 +1617,14 @@ the percentage is calculated against that total.
    pydrime usage
    pydrime usage --workspace 123
 
-find-duplicates
+file duplicates
 ~~~~~~~~~~~~~~~
 
 Find and optionally delete duplicate files.
 
 .. code-block:: bash
 
-   pydrime find-duplicates [OPTIONS]
+   pydrime file duplicates [OPTIONS]
 
 **Options:**
 
@@ -1636,27 +1641,31 @@ Find and optionally delete duplicate files.
 Duplicates are identified by having identical filename, size, and parent folder.
 By default, the oldest file (lowest ID) is kept and newer duplicates are deleted.
 
+Deletion prompts for confirmation by default. When prompting is unavailable or
+``--quiet`` is used, provide the global ``--yes`` option. In JSON mode, deletion
+without ``--yes`` returns ``interaction_required`` and does not delete files. A
+confirmed JSON deletion uses ``pydrime --json --yes file duplicates --delete``.
 **Examples:**
 
 .. code-block:: bash
 
    # Dry run (show duplicates without deleting)
-   pydrime find-duplicates
+   pydrime file duplicates
 
    # Find duplicates in a specific folder by ID
-   pydrime find-duplicates --folder 12345
+   pydrime file duplicates --folder 12345
 
    # Find duplicates in a specific folder by name
-   pydrime find-duplicates --folder "My Documents"
+   pydrime file duplicates --folder "My Documents"
 
    # Find duplicates recursively
-   pydrime find-duplicates --recursive
+   pydrime file duplicates --recursive
 
    # Actually delete duplicates (moves to trash)
-   pydrime find-duplicates --delete
+   pydrime file duplicates --delete
 
    # Keep newest file instead of oldest
-   pydrime find-duplicates --delete --keep-newest
+   pydrime file duplicates --delete --keep-newest
 
 Vault Commands
 --------------
@@ -1715,6 +1724,8 @@ variable. The password is stored in memory only and never written to disk.
    pydrime vault unlock | source
 
 After unlocking, vault commands won't prompt for password.
+
+This command writes shell source to stdout and rejects global ``--json``.
 Use ``pydrime vault lock`` to clear the password from your session.
 
 vault lock
@@ -1729,6 +1740,8 @@ Lock the vault and clear password from shell session.
 **Description:**
 
 Outputs shell commands to unset the vault password environment variable.
+
+This command writes shell source to stdout and rejects global ``--json``.
 
 **Usage:**
 
@@ -1952,11 +1965,11 @@ that work across file and folder entries remain at the root:
 
 .. code-block:: bash
 
-   pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
+   pydrime update-entry 123 --name "report.pdf" --description "Quarterly report"
    pydrime mv report.pdf 456
    pydrime cp report.pdf 789
    pydrime restore 123 124
-   pydrime available-name "report.pdf" --parent 456 --workspace 123
+   pydrime folder available-name "report.pdf" --parent 456 --workspace 123
 
 ``mv`` takes one or more source entries followed by the destination folder.
 ``cp`` can take an optional destination as its final argument.

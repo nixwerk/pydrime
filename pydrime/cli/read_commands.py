@@ -1,6 +1,6 @@
 """Read commands - cat, head, and tail commands for pydrime CLI."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -14,12 +14,12 @@ from ..policy import get_root_folder_id
 def _get_file_content_lines(
     client: DrimeClient,
     identifier: str,
-    current_folder: Optional[int],
+    current_folder: int | None,
     workspace: int,
     out: OutputFormatter,
     ctx: Any,
-    max_bytes: Optional[int] = None,
-) -> tuple[Optional[list[str]], Optional[str]]:
+    max_bytes: int | None = None,
+) -> tuple[list[str] | None, str | None]:
     """Get file content as lines.
 
     Args:
@@ -159,7 +159,7 @@ def cat(ctx: Any, identifier: str, number: bool) -> None:
     help="Number of bytes to show (overrides -n)",
 )
 @click.pass_context
-def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) -> None:
+def head(ctx: Any, identifier: str, num_lines: int, num_bytes: int | None) -> None:
     """Print first lines of a file.
 
     IDENTIFIER: File path, name, hash, or numeric ID
@@ -293,7 +293,7 @@ def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
     help="Number of bytes to show (overrides -n)",
 )
 @click.pass_context
-def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) -> None:
+def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: int | None) -> None:
     """Print last lines of a file.
 
     IDENTIFIER: File path, name, hash, or numeric ID

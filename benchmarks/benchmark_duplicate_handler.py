@@ -35,9 +35,9 @@ logging.basicConfig(
 
 logging.getLogger("pydrime").setLevel(logging.WARNING)
 
-from pydrime.api import DrimeClient  # noqa: E402
-from pydrime.duplicate_handler import DuplicateHandler  # noqa: E402
-from pydrime.output import OutputFormatter  # noqa: E402
+from pydrime.api import DrimeClient
+from pydrime.duplicate_handler import DuplicateHandler
+from pydrime.output import OutputFormatter
 
 logger = logging.getLogger(__name__)
 

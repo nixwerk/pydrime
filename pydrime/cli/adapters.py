@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from syncengine.protocols import (
     StorageCapabilities,
@@ -301,9 +301,9 @@ class _DrimeClientAdapter:
         )
 
 
-def create_entries_manager_factory() -> (
-    Callable[[DrimeClient, int], _FileEntriesManagerAdapter]
-):
+def create_entries_manager_factory() -> Callable[
+    [DrimeClient, int], _FileEntriesManagerAdapter
+]:
     """Create a workspace-aware factory for adapted file-entry managers."""
 
     def factory(client: DrimeClient, storage_id: int) -> _FileEntriesManagerAdapter:

@@ -5,7 +5,7 @@ the SyncProgressTracker from the sync engine.
 """
 
 import sys
-from typing import Any, Optional
+from typing import Any
 
 from rich.progress import (
     BarColumn,
@@ -63,8 +63,8 @@ class SyncProgressDisplay:
 
     def __init__(self) -> None:
         """Initialize the progress display."""
-        self._progress: Optional[Progress] = None
-        self._upload_task: Optional[TaskID] = None
+        self._progress: Progress | None = None
+        self._upload_task: TaskID | None = None
         self._total_files = 0
         self._current_dir = ""
         self._is_download = False  # Track if we're downloading vs uploading
@@ -229,8 +229,8 @@ class SyncProgressDisplay:
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_val: Optional[BaseException],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
         exc_tb: Any,
     ) -> None:
         """Exit context manager - stop progress display."""
@@ -373,8 +373,8 @@ class SimpleTextProgressDisplay:
 
     def __exit__(
         self,
-        exc_type: Optional[type[BaseException]],
-        exc_val: Optional[BaseException],
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
         exc_tb: Any,
     ) -> None:
         """Exit context manager."""
@@ -390,8 +390,8 @@ def run_sync_with_progress(
     use_streaming: bool,
     max_workers: int,
     start_delay: float,
-    out: Optional[OutputFormatter] = None,
-    initial_sync_preference: Optional[Any] = None,
+    out: OutputFormatter | None = None,
+    initial_sync_preference: Any | None = None,
 ) -> SyncResult:
     """Run sync with a Rich progress display.
 
@@ -454,7 +454,7 @@ def run_sync_with_progress(
 def _show_remote_status_before_sync(
     engine: SyncEngine,
     pair: SyncPair,
-    out: Optional[OutputFormatter] = None,
+    out: OutputFormatter | None = None,
 ) -> None:
     """Show remote folder status before starting the sync progress bar.
 

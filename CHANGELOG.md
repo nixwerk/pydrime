@@ -21,6 +21,9 @@ All notable changes to this project will be documented in this file.
   `hash-check`, `verify-integrity`, `metadata`, `tags`, `backups`, `convert`, and
   `extract`. Remove the former flat root commands.
 
+- Expose duplicate search as `pydrime file duplicates`, replace `file-update` with
+  `pydrime update-entry`, and move `available-name` to `pydrime folder available-name`.
+
 ### Compatibility
 
 - Require Python 3.10 or newer and `syncengine>=0.4.0,<0.5`.
@@ -44,6 +47,10 @@ All notable changes to this project will be documented in this file.
 - Require confirmation for destructive file and workspace operations. Use `--yes` for
   non-interactive deletion, and enter archive passwords through hidden prompts.
 
+- Require explicit `--yes` for duplicate deletion whenever prompting is unavailable.
+  JSON requests without consent return `interaction_required` without deleting files.
+- Reject `--json` for vault lock/unlock shell protocols and long-running server
+  commands.
 - Stop advertising arbitrary Drime `file_hash` metadata as a guaranteed syncengine
   content hash because its provenance cannot be established. Sync comparison can fall
   back to size/mtime.
@@ -60,6 +67,8 @@ All notable changes to this project will be documented in this file.
   provider contract needed before remote hash materialization can be trusted.
 - Defer VaultConfig adoption and credential migration to a separate follow-up. This
   release retains the existing vault configuration behavior.
+- Update README, CLI reference, and quickstart examples for the finalized command paths
+  and documented exceptions to global JSON output.
 
 ## 0.6.1
 

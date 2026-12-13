@@ -3,7 +3,7 @@
 import base64
 import mimetypes
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -543,7 +543,7 @@ def workspace_stats(ctx: Any, workspace_target: str | None) -> None:
     help="Workspace ID (defaults to the configured workspace)",
 )
 @click.pass_context
-def folders(ctx: Any, workspace: Optional[int]) -> None:
+def folders(ctx: Any, workspace: int | None) -> None:
     """List all folders in a workspace."""
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]

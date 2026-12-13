@@ -4,7 +4,7 @@ import base64
 import glob as glob_module
 import tempfile
 from pathlib import Path
-from typing import Any, Literal, Optional, cast
+from typing import Any, Literal, cast
 
 import click
 
@@ -25,7 +25,7 @@ from ..vault_crypto import (
     encrypt_filename,
     unlock_vault,
 )
-from .api_command_helpers import prompt_secret
+from .api_command_helpers import prompt_secret, reject_json_mode
 from .vault_sync_command import vault_sync
 
 try:
@@ -34,7 +34,7 @@ except ImportError:
     # Fallback if helpers module not available yet
     VAULT_PASSWORD_ENV_VAR = "PYDRIME_VAULT_PASSWORD"
 
-    def get_vault_password_from_env() -> Optional[str]:
+    def get_vault_password_from_env() -> str | None:
         import os
 
         return os.environ.get(VAULT_PASSWORD_ENV_VAR)
@@ -77,6 +77,7 @@ def vault_unlock(ctx: Any) -> None:
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
+    reject_json_mode(ctx, out, "stdout is a shell protocol")
 
     if not config.is_configured() and not api_key:
         out.error("API key not configured.")
@@ -147,6 +148,7 @@ def vault_lock(ctx: Any) -> None:
     Usage (fish):
         pydrime vault lock | source
     """
+    reject_json_mode(ctx, ctx.obj["out"], "stdout is a shell protocol")
     # Output shell command to unset environment variable
     click.echo(f"unset {VAULT_PASSWORD_ENV_VAR}")
 
@@ -247,7 +249,7 @@ def vault_ls(
     order_by: str,
     order: str,
     decrypt: bool,
-    password: Optional[str],
+    password: str | None,
 ) -> None:
     """List files and folders in the vault.
 
@@ -279,11 +281,11 @@ def vault_ls(
         # Get vault info to get vault_id
         vault_result = client.get_vault()
         vault_info = vault_result.get("vault")
-        vault_id: Optional[int] = vault_info.get("id") if vault_info else None
+        vault_id: int | None = vault_info.get("id") if vault_info else None
 
         # Resolve folder identifier to folder hash
         folder_hash: str = ""
-        resolved_folder_name: Optional[str] = None
+        resolved_folder_name: str | None = None
 
         if folder_identifier:
             # Check if it's a numeric ID - convert to hash
@@ -518,8 +520,8 @@ def vault_ls(
 def vault_download(
     ctx: Any,
     file_identifiers: tuple[str, ...],
-    output: Optional[str],
-    password: Optional[str],
+    output: str | None,
+    password: str | None,
 ) -> None:
     """Download files or folders from the vault.
 
@@ -610,12 +612,12 @@ def vault_download(
         # Helper to recursively get all files in a vault folder
         def get_folder_files_recursive(
             folder_hash: str, base_path: str = ""
-        ) -> list[tuple[str, str, Optional[str], str]]:
+        ) -> list[tuple[str, str, str | None, str]]:
             """Get all files in a folder recursively.
 
             Returns list of (hash, filename, iv, relative_path) tuples.
             """
-            all_files: list[tuple[str, str, Optional[str], str]] = []
+            all_files: list[tuple[str, str, str | None, str]] = []
             entries = get_vault_entries(folder_hash)
 
             for entry in entries:
@@ -647,7 +649,7 @@ def vault_download(
         def resolve_file_identifier(
             file_identifier: str,
         ) -> tuple[
-            list[tuple[str, str, Optional[str]]],
+            list[tuple[str, str, str | None]],
             list[tuple[str, str]],
             bool,
         ]:
@@ -659,7 +661,7 @@ def vault_download(
                 - folder_results: list of (folder_name, folder_hash) for folders
                 - has_error: indicates a critical error that should stop processing
             """
-            results: list[tuple[str, str, Optional[str]]] = []
+            results: list[tuple[str, str, str | None]] = []
             folders: list[tuple[str, str]] = []
 
             # Check if it's a numeric ID - convert to hash
@@ -822,7 +824,7 @@ def vault_download(
         def download_single_file(
             file_hash: str,
             original_filename: str,
-            file_iv: Optional[str],
+            file_iv: str | None,
             output_dir: Path,
         ) -> bool:
             """Download and decrypt a single vault file. Returns True on success."""
@@ -868,7 +870,7 @@ def vault_download(
 
         # Expand all identifiers (including glob patterns)
         # files_to_download: list of (hash, filename, iv, relative_path)
-        files_to_download: list[tuple[str, str, Optional[str], str]] = []
+        files_to_download: list[tuple[str, str, str | None, str]] = []
         has_critical_error = False
         for identifier in file_identifiers:
             resolved_files, resolved_folders, has_error = resolve_file_identifier(
@@ -940,8 +942,8 @@ def vault_download(
 def vault_upload(
     ctx: Any,
     file_paths: tuple[str, ...],
-    folder: Optional[str],
-    password: Optional[str],
+    folder: str | None,
+    password: str | None,
 ) -> None:
     """Upload files or folders to the vault with encryption.
 
@@ -1021,7 +1023,7 @@ def vault_upload(
             return
 
         # Resolve folder if specified
-        parent_id: Optional[int] = None
+        parent_id: int | None = None
         if folder:
             # Check if it's a numeric ID
             if folder.isdigit():
@@ -1125,7 +1127,7 @@ def vault_upload(
         # Map from folder path to vault folder ID
         folder_id_cache: dict[str, int] = {}
 
-        def get_or_create_vault_folder(folder_path: str) -> Optional[int]:
+        def get_or_create_vault_folder(folder_path: str) -> int | None:
             """Get or create a vault folder, returning its ID."""
             if folder_path in folder_id_cache:
                 return folder_id_cache[folder_path]
@@ -1155,7 +1157,7 @@ def vault_upload(
                     parent_id=folder_parent_id,
                 )
                 folder_info = result.get("folder", {})
-                folder_id: Optional[int] = folder_info.get("id")
+                folder_id: int | None = folder_info.get("id")
                 if folder_id is not None:
                     folder_id_cache[folder_path] = folder_id
                     return folder_id
@@ -1302,9 +1304,9 @@ def vault_rm(
             return
 
         # Resolve file identifier to ID
-        entry_id: Optional[int] = None
-        entry_name: Optional[str] = None
-        entry_type: Optional[str] = None
+        entry_id: int | None = None
+        entry_name: str | None = None
+        entry_type: str | None = None
 
         # Check if it's a numeric ID
         if file_identifier.isdigit():

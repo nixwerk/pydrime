@@ -59,24 +59,32 @@ def _handle_error(ctx: Any, out: OutputFormatter, error: Exception) -> None:
     ctx.exit(1)
 
 
-@click.command(name="file-update")
-@click.argument("entry_id", type=int)
+@click.command(name="update-entry")
+@click.argument("entry_identifier", type=str)
 @click.option("--name", help="New file or folder name")
 @click.option("--description", help="New description")
 @click.option("--workspace", type=int, default=None, help="Workspace ID")
 @click.pass_context
-def file_update(
+def update_entry(
     ctx: Any,
-    entry_id: int,
+    entry_identifier: str,
     name: str | None,
     description: str | None,
     workspace: int | None,
 ) -> None:
-    """Update a file or folder name or description."""
+    """Update a file or folder entry by ID or name.
+
+    At least one of ``--name`` or ``--description`` must be provided.
+    """
     out: OutputFormatter = ctx.obj["out"]
-    workspace_id = resolve_workspace_id(workspace)
+    if name is None and description is None:
+        raise click.UsageError("Provide at least one of --name or --description")
+
     try:
-        result = require_api_client(ctx, out).update_file_entry(
+        client = require_api_client(ctx, out)
+        workspace_id = resolve_workspace_id(workspace)
+        entry_id = _resolve_entry_id(client, entry_identifier, workspace_id)
+        result = client.update_file_entry(
             entry_id,
             name=name,
             description=description,

@@ -1,6 +1,6 @@
 """Workspace resolution and display utilities."""
 
-from typing import Any, Optional
+from typing import Any
 
 from .api import DrimeClient
 from .exceptions import DrimeAPIError, DrimePolicyError
@@ -109,7 +109,7 @@ def resolve_workspace_identifier(
     )
 
 
-def get_workspace_name(client: DrimeClient, workspace_id: int) -> Optional[str]:
+def get_workspace_name(client: DrimeClient, workspace_id: int) -> str | None:
     """Get a workspace name by ID, returning ``None`` if it cannot be found.
 
     Parameters
@@ -138,7 +138,7 @@ def get_workspace_name(client: DrimeClient, workspace_id: int) -> Optional[str]:
 
 def format_workspace_display(
     client: DrimeClient, workspace_id: int
-) -> tuple[str, Optional[str]]:
+) -> tuple[str, str | None]:
     """Format workspace for display.
 
     Args:

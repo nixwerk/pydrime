@@ -1,6 +1,6 @@
 """File management commands (mkdir, rename, rm, share)."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -17,7 +17,7 @@ from .api_command_helpers import require_confirmation, resolve_workspace_id
 @click.argument("name")
 @click.option("--parent-id", "-p", type=int, help="Parent folder ID (omit for root)")
 @click.pass_context
-def mkdir(ctx: Any, name: str, parent_id: Optional[int]) -> None:
+def mkdir(ctx: Any, name: str, parent_id: int | None) -> None:
     """Create a directory in Drime Cloud.
 
     NAME: Name of the directory to create
@@ -54,7 +54,7 @@ def mkdir(ctx: Any, name: str, parent_id: Optional[int]) -> None:
 @click.option("--description", "-d", help="New description for the entry")
 @click.pass_context
 def rename(
-    ctx: Any, entry_identifier: str, new_name: str, description: Optional[str]
+    ctx: Any, entry_identifier: str, new_name: str, description: str | None
 ) -> None:
     """Rename a file or folder entry.
 
@@ -131,7 +131,7 @@ def rm(
     no_trash: bool,
     empty_trash: bool,
     yes: bool,
-    workspace: Optional[int],
+    workspace: int | None,
 ) -> None:
     """Delete or trash file and folder entries.
 
@@ -265,8 +265,8 @@ def rm(
 def share(
     ctx: Any,
     entry_identifiers: tuple[str, ...],
-    password: Optional[str],
-    expires: Optional[str],
+    password: str | None,
+    expires: str | None,
     allow_edit: bool,
     allow_download: bool,
 ) -> None:

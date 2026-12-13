@@ -1,6 +1,6 @@
 """Init command for configuring Drime Cloud API key."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -20,7 +20,7 @@ from ..output import OutputFormatter
     help="Personal access token (legacy --api-key alias supported)",
 )
 @click.pass_context
-def init(ctx: Any, api_key: Optional[str]) -> None:
+def init(ctx: Any, api_key: str | None) -> None:
     """Initialize Drime Cloud configuration.
 
     Stores your API token in ~/.config/pydrime/config for future use.

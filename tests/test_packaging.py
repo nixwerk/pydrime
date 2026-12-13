@@ -39,7 +39,6 @@ def test_built_wheel_contains_and_runs_cli(tmp_path: Path) -> None:
             "-m",
             "build",
             "--wheel",
-            "--no-isolation",
             "--outdir",
             str(wheel_dir),
         ],
@@ -97,4 +96,5 @@ def test_python_and_syncengine_requirements_match_supported_runtime() -> None:
 
     assert 'requires-python = ">=3.10"' in project_metadata
     assert '"syncengine>=0.4.0,<0.5"' in project_metadata
+    assert '"build>=1.2.0"' in project_metadata
     assert "Programming Language :: Python :: 3.9" not in project_metadata

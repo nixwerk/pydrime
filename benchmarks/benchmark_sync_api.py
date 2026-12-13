@@ -38,17 +38,17 @@ logging.basicConfig(
 # Enable debug for all pydrime modules
 logging.getLogger("pydrime").setLevel(logging.DEBUG)
 
-from syncengine.comparator import FileComparator, SyncAction  # noqa: E402
-from syncengine.engine import SyncEngine  # noqa: E402
-from syncengine.modes import SyncMode  # noqa: E402
-from syncengine.pair import SyncPair  # noqa: E402
-from syncengine.scanner import DirectoryScanner  # noqa: E402
+from syncengine.comparator import FileComparator, SyncAction
+from syncengine.engine import SyncEngine
+from syncengine.modes import SyncMode
+from syncengine.pair import SyncPair
+from syncengine.scanner import DirectoryScanner
 
-from pydrime.api import DrimeClient  # noqa: E402
-from pydrime.file_entries_manager import FileEntriesManager  # noqa: E402
-from pydrime.models import FileEntriesResult, FileEntry  # noqa: E402
-from pydrime.output import OutputFormatter  # noqa: E402
-from pydrime.utils import (  # noqa: E402
+from pydrime.api import DrimeClient
+from pydrime.file_entries_manager import FileEntriesManager
+from pydrime.models import FileEntriesResult, FileEntry
+from pydrime.output import OutputFormatter
+from pydrime.utils import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_MULTIPART_THRESHOLD,
 )

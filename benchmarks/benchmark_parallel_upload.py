@@ -24,7 +24,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 import httpx
 
@@ -38,10 +38,10 @@ logging.basicConfig(
 # Enable debug for all pydrime modules
 logging.getLogger("pydrime").setLevel(logging.DEBUG)
 
-from pydrime.api import DrimeClient  # noqa: E402
-from pydrime.config import config  # noqa: E402
-from pydrime.models import FileEntriesResult, FileEntry  # noqa: E402
-from pydrime.utils import DEFAULT_CHUNK_SIZE  # noqa: E402
+from pydrime.api import DrimeClient
+from pydrime.config import config
+from pydrime.models import FileEntriesResult, FileEntry
+from pydrime.utils import DEFAULT_CHUNK_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +263,7 @@ def upload_file_multipart(
     api_key: str,
     relative_path: str,
     workspace_id: int,
-    chunk_size: Optional[int] = None,
+    chunk_size: int | None = None,
 ) -> dict[str, Any]:
     """Upload a file through DrimeClient's production multipart protocol.
 
@@ -426,7 +426,7 @@ def parallel_upload(
     max_workers: int = 1,
     api_mode: ApiMode = "uploads",
     start_delay: float = 0.0,
-    client: Optional[DrimeClient] = None,
+    client: DrimeClient | None = None,
 ) -> list[dict]:
     """Upload multiple files in parallel using ThreadPoolExecutor.
 

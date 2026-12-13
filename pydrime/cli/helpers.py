@@ -1,7 +1,6 @@
 """Helper functions shared across CLI commands."""
 
 from pathlib import Path
-from typing import Optional
 
 from ..output import OutputFormatter
 
@@ -40,7 +39,7 @@ def scan_directory(
 VAULT_PASSWORD_ENV_VAR = "PYDRIME_VAULT_PASSWORD"
 
 
-def get_vault_password_from_env() -> Optional[str]:
+def get_vault_password_from_env() -> str | None:
     """Get vault password from environment variable if set."""
     import os
 
@@ -49,7 +48,7 @@ def get_vault_password_from_env() -> Optional[str]:
 
 def _load_htpasswd_for_server(
     htpasswd_path: Path, out: OutputFormatter
-) -> tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     """Load username and password from .htpasswd file.
 
     Simplified implementation that reads the first valid entry.

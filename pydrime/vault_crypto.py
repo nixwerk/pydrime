@@ -11,7 +11,6 @@ import base64
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -77,9 +76,7 @@ class VaultKey:
         except Exception as e:
             raise VaultCryptoError(f"Decryption failed: {e}") from e
 
-    def encrypt_file(
-        self, input_path: Path, output_path: Optional[Path] = None
-    ) -> Path:
+    def encrypt_file(self, input_path: Path, output_path: Path | None = None) -> Path:
         """Encrypt a file.
 
         Args:
@@ -99,9 +96,7 @@ class VaultKey:
         output_path.write_bytes(iv + ciphertext)
         return output_path
 
-    def decrypt_file(
-        self, input_path: Path, output_path: Optional[Path] = None
-    ) -> Path:
+    def decrypt_file(self, input_path: Path, output_path: Path | None = None) -> Path:
         """Decrypt a file.
 
         Args:
@@ -305,7 +300,7 @@ def decrypt_filename(
 def decrypt_file_content(
     vault_key: VaultKey,
     encrypted_content: bytes,
-    iv_b64: Optional[str] = None,
+    iv_b64: str | None = None,
 ) -> bytes:
     """Decrypt file content from vault.
 

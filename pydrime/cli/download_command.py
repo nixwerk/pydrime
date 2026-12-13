@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import click
 from syncengine import SyncEngine  # type: ignore[import-not-found]
@@ -58,7 +58,7 @@ from .adapters import _DrimeClientAdapter, create_entries_manager_factory
 def download(
     ctx: Any,
     entry_identifiers: tuple[str, ...],
-    output: Optional[str],
+    output: str | None,
     on_duplicate: str,
     workers: int,
     no_progress: bool,
@@ -142,7 +142,7 @@ def download(
             out.warning("No entries to download.")
             return
 
-        def resolve_and_get_entry(identifier: str) -> Optional[FileEntry]:
+        def resolve_and_get_entry(identifier: str) -> FileEntry | None:
             """Resolve identifier and get the FileEntry object."""
             hash_value = resolve_identifier_to_hash(
                 client, identifier, current_folder, workspace, out
@@ -155,7 +155,7 @@ def download(
 
         def download_entry_with_sync(
             identifier: str,
-            dest_path: Optional[Path] = None,
+            dest_path: Path | None = None,
         ) -> bool:
             """Download entry using sync engine for folders, direct for files.
 
@@ -272,7 +272,7 @@ def download(
         # Process all identifiers
         nonlocal_error_count = [0]  # Use list to allow modification in nested function
 
-        def process_identifier(identifier: str, dest: Optional[Path]) -> None:
+        def process_identifier(identifier: str, dest: Path | None) -> None:
             """Process a single identifier, tracking errors."""
             success = download_entry_with_sync(identifier, dest)
             if not success:

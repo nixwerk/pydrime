@@ -3,6 +3,7 @@
 import click
 
 from .files_api_commands import (
+    available_name,
     backups,
     convert,
     extract,
@@ -14,6 +15,7 @@ from .files_api_commands import (
     verify_integrity,
 )
 from .read_commands import cat, head, tail
+from .utility_commands import find_duplicates
 from .workspace_commands import folders
 
 
@@ -32,6 +34,7 @@ file.add_command(tags, name="tags")
 file.add_command(backups, name="backups")
 file.add_command(convert, name="convert")
 file.add_command(extract, name="extract")
+file.add_command(find_duplicates, name="duplicates")
 
 
 @click.group()
@@ -42,3 +45,4 @@ def folder() -> None:
 folder.add_command(folders)
 folder.add_command(folder_count)
 folder.add_command(folder_path)
+folder.add_command(available_name)

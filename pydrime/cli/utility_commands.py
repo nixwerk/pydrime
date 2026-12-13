@@ -1,7 +1,7 @@
 """Utility commands - status, cd, usage, validate, and find_duplicates commands."""
 
 from pathlib import Path
-from typing import Any, Optional, cast
+from typing import Any, cast
 
 import click
 
@@ -77,7 +77,7 @@ def status(ctx: Any) -> None:
 @click.command()
 @click.argument("folder_identifier", type=str, required=False)
 @click.pass_context
-def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
+def cd(ctx: Any, folder_identifier: str | None) -> None:
     """Change current working directory (folder).
 
     FOLDER_IDENTIFIER: ID or name of the folder to navigate to
@@ -184,7 +184,7 @@ def cd(ctx: Any, folder_identifier: Optional[str]) -> None:
 @click.command()
 @click.option("--workspace", type=int, default=None, help="Workspace ID")
 @click.pass_context
-def usage(ctx: Any, workspace: Optional[int]) -> None:
+def usage(ctx: Any, workspace: int | None) -> None:
     """Display storage space usage information."""
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
@@ -242,7 +242,7 @@ def usage(ctx: Any, workspace: Optional[int]) -> None:
 )
 @click.pass_context
 def validate(
-    ctx: Any, path: str, remote_path: Optional[str], workspace: Optional[int]
+    ctx: Any, path: str, remote_path: str | None, workspace: int | None
 ) -> None:
     """Validate that local files/folders are uploaded with correct size.
 
@@ -539,7 +539,7 @@ def validate(
         ctx.exit(1)
 
 
-@click.command(name="find-duplicates")
+@click.command(name="duplicates")
 @click.option(
     "--workspace",
     "-w",
@@ -564,6 +564,12 @@ def validate(
     help="Actually delete duplicate files (moves to trash)",
 )
 @click.option(
+    "--yes",
+    "-y",
+    is_flag=True,
+    help="Confirm duplicate deletion without prompting",
+)
+@click.option(
     "--keep-newest",
     is_flag=True,
     help="Keep newest file instead of oldest (default: keep oldest)",
@@ -571,10 +577,11 @@ def validate(
 @click.pass_context
 def find_duplicates(
     ctx: Any,
-    workspace: Optional[int],
-    folder: Optional[str],
+    workspace: int | None,
+    folder: str | None,
     recursive: bool,
     delete: bool,
+    yes: bool,
     keep_newest: bool,
 ) -> None:
     """Find and optionally delete duplicate files.
@@ -586,26 +593,37 @@ def find_duplicates(
     Examples:
 
         # Show duplicates in current folder
-        pydrime find-duplicates
+        pydrime file duplicates
 
         # Find duplicates in a specific folder by ID
-        pydrime find-duplicates --folder 12345
+        pydrime file duplicates --folder 12345
 
         # Find duplicates in a specific folder by name
-        pydrime find-duplicates --folder "My Documents"
+        pydrime file duplicates --folder "My Documents"
 
         # Find duplicates recursively
-        pydrime find-duplicates --recursive
+        pydrime file duplicates --recursive
 
         # Actually delete duplicates (moves to trash)
-        pydrime find-duplicates --delete
+        pydrime file duplicates --delete
 
         # Keep newest file instead of oldest
-        pydrime find-duplicates --delete --keep-newest
+        pydrime file duplicates --delete --keep-newest
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
 
+    if yes and not delete:
+        raise click.UsageError("--yes is only valid with --delete")
+
+    if delete and not yes and (out.json_output or out.quiet):
+        out.error(
+            DrimeInteractionRequiredError(
+                "Duplicate deletion requires explicit confirmation. Use --yes.",
+                details={"required_option": "--yes"},
+            )
+        )
+        ctx.exit(1)
     if not config.is_configured() and not api_key:
         out.error("API key not configured.")
         out.info("Run 'pydrime init' to configure your API key")
@@ -627,7 +645,7 @@ def find_duplicates(
         )
 
         # Parse folder ID or name
-        folder_id: Optional[int] = None
+        folder_id: int | None = None
         if folder:
             # Handle special cases for root
             if folder in ("0", "/"):
@@ -684,9 +702,17 @@ def find_duplicates(
         )
 
         if not entries_to_delete:
-            out.info("No duplicate files to delete.")
+            if out.json_output:
+                out.output_json(
+                    {
+                        "duplicate_groups": len(duplicates),
+                        "duplicates_to_delete": 0,
+                        "deleted": 0,
+                    }
+                )
+            else:
+                out.info("No duplicate files to delete.")
             return
-
         # Show summary
         out.info("=" * 60)
         out.info(f"Total duplicate files to delete: {len(entries_to_delete)}")
@@ -695,16 +721,7 @@ def find_duplicates(
         # Delete or show only
         if delete:
             # Confirm deletion
-            if out.json_output:
-                out.error(
-                    DrimeInteractionRequiredError(
-                        "Use an explicit confirmation option "
-                        "before deleting duplicates.",
-                        details={"required_option": "--yes"},
-                    )
-                )
-                ctx.exit(1)
-            if not out.quiet:
+            if not yes:
                 out.warning(
                     f"\nAbout to delete {len(entries_to_delete)} duplicate file(s)."
                 )
@@ -712,7 +729,6 @@ def find_duplicates(
                 if not click.confirm("Continue?", default=False):
                     out.info("Cancelled.")
                     return
-
             # Delete files
             out.info("Deleting duplicate files...")
             entry_ids = [entry.id for entry in entries_to_delete]
@@ -732,7 +748,15 @@ def find_duplicates(
             out.info("Files have been moved to trash and can be restored if needed.")
         else:
             # Show only mode
-            out.info("\nTo delete duplicates, use: pydrime find-duplicates --delete")
+            out.info("\nTo delete duplicates, use: pydrime file duplicates --delete")
+        if out.json_output:
+            out.output_json(
+                {
+                    "duplicate_groups": len(duplicates),
+                    "duplicates_to_delete": len(entries_to_delete),
+                    "deleted": len(entries_to_delete) if delete else 0,
+                }
+            )
 
     except DrimeAPIError as e:
         out.error(f"API error: {e}")

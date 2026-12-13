@@ -1,8 +1,9 @@
 """Progress tracking utilities for uploads and downloads."""
 
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from rich.progress import TaskID
 
@@ -14,7 +15,7 @@ class UploadProgressTracker:
         """Initialize progress tracker."""
         self.lock = threading.Lock()
         self.bytes_uploaded = 0
-        self.overall_task_id: Optional[TaskID] = None
+        self.overall_task_id: TaskID | None = None
         self.file_progress: dict[str, int] = {}
 
     def set_overall_task(self, task_id: TaskID) -> None:

@@ -1,7 +1,6 @@
 """Download helper functions for CLI."""
 
 from pathlib import Path
-from typing import Optional
 
 from rich.progress import (
     BarColumn,
@@ -24,7 +23,7 @@ def resolve_path_to_hash(
     path: str,
     workspace: int,
     out: OutputFormatter,
-) -> Optional[str]:
+) -> str | None:
     """Resolve a path (e.g., folder/subfolder/file.txt) to entry hash.
 
     Args:
@@ -37,7 +36,7 @@ def resolve_path_to_hash(
         Hash value of the final entry, or None if path not found
     """
     parts = path.split("/")
-    current_parent: Optional[int] = None
+    current_parent: int | None = None
 
     # Navigate through each path component
     for i, part in enumerate(parts):
@@ -91,10 +90,10 @@ def resolve_path_to_hash(
 def resolve_identifier_to_hash(
     client: DrimeClient,
     identifier: str,
-    current_folder: Optional[int],
+    current_folder: int | None,
     workspace: int,
     out: OutputFormatter,
-) -> Optional[str]:
+) -> str | None:
     """Resolve identifier (name/ID/hash/path) to hash value.
 
     Args:
@@ -137,7 +136,7 @@ def get_entry_from_hash(
     identifier: str,
     out: OutputFormatter,
     workspace_id: int = 0,
-) -> Optional[FileEntry]:
+) -> FileEntry | None:
     """Get an entry object from its hash in a selected workspace."""
     result = client.get_file_entries(query=hash_value, workspace_id=workspace_id)
     if result and result.get("data"):
@@ -256,7 +255,7 @@ def download_folder_recursive(
     out: OutputFormatter,
     on_duplicate: str,
     no_progress: bool,
-    entry_obj: Optional[FileEntry] = None,
+    entry_obj: FileEntry | None = None,
     workspace_id: int | None = None,
 ) -> None:
     """Download folder and its contents recursively.
@@ -329,13 +328,13 @@ def download_single_file(
     client: DrimeClient,
     hash_value: str,
     identifier: str,
-    dest_path: Optional[Path],
+    dest_path: Path | None,
     entry_name: str,
     downloaded_files: list[dict],
     out: OutputFormatter,
     on_duplicate: str,
     no_progress: bool,
-    output_override: Optional[str] = None,
+    output_override: str | None = None,
     single_file: bool = False,
     show_progress: bool = True,
     workspace_id: int | None = None,

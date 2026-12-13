@@ -1,12 +1,12 @@
 """Authentication and API key validation helpers."""
 
-from typing import Any, Optional
+from typing import Any
 
 from .config import config
 from .output import OutputFormatter
 
 
-def require_api_key(ctx: Any, out: OutputFormatter) -> Optional[str]:
+def require_api_key(ctx: Any, out: OutputFormatter) -> str | None:
     """Check if API key is configured and exit with error if not.
 
     Args:
@@ -19,7 +19,7 @@ def require_api_key(ctx: Any, out: OutputFormatter) -> Optional[str]:
     Raises:
         SystemExit: If API key is not configured
     """
-    api_key: Optional[str] = ctx.obj.get("api_key")
+    api_key: str | None = ctx.obj.get("api_key")
 
     # Check if API key is not configured (None or empty string)
     if not config.is_configured() and (not api_key or api_key == ""):
@@ -33,7 +33,7 @@ def require_api_key(ctx: Any, out: OutputFormatter) -> Optional[str]:
     return api_key
 
 
-def require_api_key_simple(ctx: Any, out: OutputFormatter) -> Optional[str]:
+def require_api_key_simple(ctx: Any, out: OutputFormatter) -> str | None:
     """Check if API key is configured (simple error message).
 
     Args:
@@ -46,7 +46,7 @@ def require_api_key_simple(ctx: Any, out: OutputFormatter) -> Optional[str]:
     Raises:
         SystemExit: If API key is not configured
     """
-    api_key: Optional[str] = ctx.obj.get("api_key")
+    api_key: str | None = ctx.obj.get("api_key")
 
     # Check if API key is not configured (None or empty string)
     if not config.is_configured() and (not api_key or api_key == ""):

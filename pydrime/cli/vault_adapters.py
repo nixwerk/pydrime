@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import base64
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any
 
 from syncengine.protocols import StorageCapabilities, StorageError
 
@@ -576,11 +576,10 @@ class _VaultClientAdapter:
             return output_path
 
         except Exception as e:
-            logger.error(
+            logger.exception(
                 "download_file failed for hash %s: %s",
                 download_id,
                 e,
-                exc_info=True,
             )
             raise
         finally:

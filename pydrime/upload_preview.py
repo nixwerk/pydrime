@@ -1,7 +1,7 @@
 """Upload preview and dry-run display utilities."""
 
 from pathlib import Path, PurePosixPath
-from typing import Any, Optional
+from typing import Any
 
 from .api import DrimeClient
 from .output import OutputFormatter
@@ -11,8 +11,8 @@ from .workspace_utils import format_workspace_display
 def _build_upload_preview_data(
     files_to_upload: list[tuple[Path, str]],
     workspace: int,
-    current_folder_id: Optional[int],
-    current_folder_name: Optional[str],
+    current_folder_id: int | None,
+    current_folder_name: str | None,
     is_dry_run: bool,
 ) -> dict[str, Any]:
     """Build structured preview data without rendering terminal output."""
@@ -58,8 +58,8 @@ def display_upload_preview(
     client: DrimeClient,
     files_to_upload: list[tuple[Path, str]],
     workspace: int,
-    current_folder_id: Optional[int],
-    current_folder_name: Optional[str],
+    current_folder_id: int | None,
+    current_folder_name: str | None,
     is_dry_run: bool = False,
 ) -> dict[str, Any]:
     """Display an upload preview or return structured preview data.

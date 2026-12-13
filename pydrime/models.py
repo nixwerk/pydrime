@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from .utils import format_size as _format_size
 from .utils import parse_iso_timestamp as _parse_iso_timestamp
@@ -59,7 +59,7 @@ class SchemaValidationWarning:
         return len(cls.warnings) > 0
 
 
-def _format_timestamp(timestamp_str: Optional[str]) -> str:
+def _format_timestamp(timestamp_str: str | None) -> str:
     """Format a timestamp string for display without trailing zeros.
 
     Args:
@@ -149,10 +149,10 @@ class Role:
     guests: bool
     created_at: str
     updated_at: str
-    description: Optional[str] = None
-    type: Optional[str] = None
+    description: str | None = None
+    type: str | None = None
     internal: bool = False
-    workspace_id: Optional[int] = None
+    workspace_id: int | None = None
 
     # Expected fields for validation
     _EXPECTED_FIELDS = {
@@ -202,7 +202,7 @@ class Product:
     available_space: int
     created_at: str
     updated_at: str
-    description: Optional[str] = None
+    description: str | None = None
     feature_list: list[str] = field(default_factory=list)
     position: int = 0
     recommended: bool = False
@@ -270,12 +270,12 @@ class Subscription:
     valid: bool
     active: bool
     cancelled: bool
-    gateway_id: Optional[str] = None
-    description: Optional[str] = None
-    trial_ends_at: Optional[str] = None
-    ends_at: Optional[str] = None
-    renews_at: Optional[str] = None
-    product: Optional[Product] = None
+    gateway_id: str | None = None
+    description: str | None = None
+    trial_ends_at: str | None = None
+    ends_at: str | None = None
+    renews_at: str | None = None
+    product: Product | None = None
 
     _EXPECTED_FIELDS = {
         "id",
@@ -411,15 +411,15 @@ class User:
     news: int = 0
     has_password: bool = True
     model_type: str = "user"
-    space_available: Optional[int] = None
-    available_space: Optional[int] = None
-    stripe_id: Optional[str] = None
-    card_brand: Optional[str] = None
-    card_last_four: Optional[str] = None
-    card_expires: Optional[str] = None
-    paypal_id: Optional[str] = None
-    email_verified_at: Optional[str] = None
-    banned_at: Optional[str] = None
+    space_available: int | None = None
+    available_space: int | None = None
+    stripe_id: str | None = None
+    card_brand: str | None = None
+    card_last_four: str | None = None
+    card_expires: str | None = None
+    paypal_id: str | None = None
+    email_verified_at: str | None = None
+    banned_at: str | None = None
     roles: list[Role] = field(default_factory=list)
     subscriptions: list[Subscription] = field(default_factory=list)
     permissions: list[Permission] = field(default_factory=list)
@@ -509,7 +509,7 @@ class User:
         return self.username or self.email.split("@")[0]
 
     @property
-    def active_subscription(self) -> Optional[Subscription]:
+    def active_subscription(self) -> Subscription | None:
         """Get the active subscription, if any."""
         for sub in self.subscriptions:
             if sub.active:
@@ -694,11 +694,11 @@ class FileEntryUser:
     id: int
     email: str
     owns_entry: bool
-    entry_permissions: Optional[str] = None
-    display_name: Optional[str] = None
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    avatar: Optional[str] = None
+    entry_permissions: str | None = None
+    display_name: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    avatar: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FileEntryUser":
@@ -721,8 +721,8 @@ class FileEntryTag:
 
     id: int
     name: str
-    display_name: Optional[str] = None
-    type: Optional[str] = None
+    display_name: str | None = None
+    type: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "FileEntryTag":
@@ -768,31 +768,31 @@ class FileEntry:
     file_name: str
     mime: str
     file_size: int
-    parent_id: Optional[int]
+    parent_id: int | None
     created_at: str
     type: str
-    extension: Optional[str]
+    extension: str | None
     hash: str
     url: str
-    updated_at: Optional[str] = None
-    deleted_at: Optional[str] = None
-    description: Optional[str] = None
-    password: Optional[str] = None
+    updated_at: str | None = None
+    deleted_at: str | None = None
+    description: str | None = None
+    password: str | None = None
     public: bool = False
     thumbnail: bool = False
-    workspace_id: Optional[int] = None
-    owner_id: Optional[int] = None
-    path: Optional[str] = None
+    workspace_id: int | None = None
+    owner_id: int | None = None
+    path: str | None = None
     users: list[FileEntryUser] = field(default_factory=list)
     tags: list[FileEntryTag] = field(default_factory=list)
-    permissions: Optional[FileEntryPermissions] = None
+    permissions: FileEntryPermissions | None = None
 
     # Additional fields
-    file_size_formatted: Optional[str] = None
-    file_hash: Optional[str] = None
-    thumbnail_url: Optional[str] = None
-    client_last_modified: Optional[int] = None
-    captured_at: Optional[str] = None
+    file_size_formatted: str | None = None
+    file_hash: str | None = None
+    thumbnail_url: str | None = None
+    client_last_modified: int | None = None
+    captured_at: str | None = None
 
     _EXPECTED_FIELDS = {
         "id",
@@ -902,7 +902,7 @@ class FileEntry:
         return _format_size(self.file_size)
 
     @property
-    def owner(self) -> Optional[FileEntryUser]:
+    def owner(self) -> FileEntryUser | None:
         """Get the owner of this file entry."""
         for user in self.users:
             if user.owns_entry:
@@ -933,7 +933,7 @@ class FileEntriesResult:
 
     entries: list[FileEntry]
     raw_data: dict[str, Any] = field(default_factory=dict)
-    pagination: Optional[dict[str, Any]] = None
+    pagination: dict[str, Any] | None = None
 
     @classmethod
     def from_api_response(cls, data: dict[str, Any]) -> "FileEntriesResult":
@@ -1139,7 +1139,7 @@ class FileEntriesResult:
         """Check if result is empty."""
         return len(self.entries) == 0
 
-    def get_by_id(self, entry_id: int) -> Optional[FileEntry]:
+    def get_by_id(self, entry_id: int) -> FileEntry | None:
         """Get entry by ID.
 
         Args:
@@ -1153,7 +1153,7 @@ class FileEntriesResult:
                 return entry
         return None
 
-    def get_by_name(self, name: str) -> Optional[FileEntry]:
+    def get_by_name(self, name: str) -> FileEntry | None:
         """Get entry by name.
 
         Args:

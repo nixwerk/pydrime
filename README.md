@@ -441,23 +441,29 @@ pydrime file extract 321 --parent 0 --password
 pydrime file tags report
 pydrime file backups 123
 pydrime file convert --url SOURCE_URL --filename report.docx --format pdf
+pydrime file duplicates
 ```
 
 ### File and Folder Operations
 
 ```bash
-pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
+pydrime update-entry 123 --name "report.pdf" --description "Quarterly report"
 pydrime ls
 pydrime stat report.pdf
 pydrime mv report.pdf 456
 pydrime cp report.pdf 789
 pydrime restore 123 124
-pydrime available-name "report.pdf" --parent 456 --workspace 123
+pydrime folder available-name "report.pdf" --parent 456 --workspace 123
 pydrime rm some-entry
 ```
 
 Global options stay before the resource group, for example
 `pydrime --json file head report.txt` or `pydrime --json folder count 456`.
+
+`--json` is rejected for `vault lock` and `vault unlock`, which write shell commands to
+stdout, and for long-running `server restic`, `server s3`, and `server webdav`
+processes. These commands reject JSON mode rather than mixing shell or server protocol
+output with a JSON document.
 
 For `mv`, the final argument is the destination folder. `cp` accepts an optional final
 destination folder. `hash-check` computes a SHA-256 digest from a local file, and
@@ -604,14 +610,19 @@ Find and optionally delete duplicate files:
 
 ```bash
 # Show duplicates (dry run)
-pydrime find-duplicates
+pydrime file duplicates
 
 # Find in specific folder recursively
-pydrime find-duplicates --folder "My Documents" --recursive
+pydrime file duplicates --folder "My Documents" --recursive
 
 # Actually delete duplicates (moves to trash)
-pydrime find-duplicates --delete
+pydrime --yes file duplicates --delete
 ```
+
+Deletion is interactive by default. When prompting is unavailable or `--quiet` is used,
+include global `--yes`. In JSON mode, deletion without `--yes` returns an
+`interaction_required` result and does not delete anything. To delete and return
+structured output, use `pydrime --json --yes file duplicates --delete`.
 
 ### Storage Usage
 

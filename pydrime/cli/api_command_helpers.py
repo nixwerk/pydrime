@@ -1,5 +1,7 @@
 """Helpers shared by Drime API CLI commands."""
 
+from __future__ import annotations
+
 import sys
 from typing import Any
 
@@ -9,6 +11,13 @@ from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeInteractionRequiredError
 from ..output import OutputFormatter
+
+
+def reject_json_mode(ctx: Any, out: OutputFormatter, reason: str) -> None:
+    """Reject JSON output for commands with a non-JSON stdout protocol."""
+    if out.json_output:
+        command_path = " ".join(ctx.command_path.split()[1:])
+        raise click.UsageError(f"--json is not supported by '{command_path}'; {reason}")
 
 
 def require_api_client(ctx: Any, out: OutputFormatter) -> DrimeClient:

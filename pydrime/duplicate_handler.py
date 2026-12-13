@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 import click
 
@@ -20,7 +20,7 @@ class _DuplicateAction:
     relative_path: str
     remote_entry_ids: tuple[int, ...]
     action: Literal["skip", "rename", "replace"]
-    replacement_relative_path: Optional[str] = None
+    replacement_relative_path: str | None = None
 
 
 class DuplicateHandler:
@@ -32,7 +32,7 @@ class DuplicateHandler:
         out: OutputFormatter,
         workspace_id: int,
         on_duplicate: str = "ask",
-        parent_id: Optional[int] = None,
+        parent_id: int | None = None,
     ):
         """Initialize duplicate handler.
 
@@ -63,7 +63,7 @@ class DuplicateHandler:
         self.actions: dict[str, _DuplicateAction] = {}
 
         # Performance optimization: cache for folder ID lookups
-        self._folder_id_cache: dict[str, Optional[int]] = {}
+        self._folder_id_cache: dict[str, int | None] = {}
 
         # Mapping of rel_path -> list of duplicate entry IDs on server
         # Used to track which specific files have server duplicates
@@ -164,7 +164,7 @@ class DuplicateHandler:
     def _display_duplicate_summary(
         self,
         duplicates: list[str],
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
+        duplicate_info: dict[str, list[tuple[int, str | None]]],
         files_to_upload: list[tuple[Path, str]],
     ) -> None:
         """Display summary of duplicates with sizes before prompting user.
@@ -504,7 +504,7 @@ class DuplicateHandler:
         _scan_folder(base_folder_id)
         return file_paths
 
-    def _resolve_parent_folder_id(self, folder_path: str) -> Optional[int]:
+    def _resolve_parent_folder_id(self, folder_path: str) -> int | None:
         """Resolve a folder path to its ID with caching.
 
         Args:
@@ -584,7 +584,7 @@ class DuplicateHandler:
     def _group_by_parent_folder(
         self,
         dup_to_paths: dict[str, list[str]],
-    ) -> dict[tuple[Optional[int], str], list[str]]:
+    ) -> dict[tuple[int | None, str], list[str]]:
         """Group duplicate files by their target parent folder.
 
         Args:
@@ -593,7 +593,7 @@ class DuplicateHandler:
         Returns:
             Dict with (parent_id, dup_name) as key and list of rel_paths as value
         """
-        by_parent: dict[tuple[Optional[int], str], list[str]] = {}
+        by_parent: dict[tuple[int | None, str], list[str]] = {}
 
         for dup_name, rel_paths in dup_to_paths.items():
             for rel_path in rel_paths:
@@ -616,7 +616,7 @@ class DuplicateHandler:
         entry: Any,
         dup_name: str,
         rel_paths: list[str],
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
+        duplicate_info: dict[str, list[tuple[int, str | None]]],
     ) -> None:
         """Add an entry to duplicate_info and _duplicate_rel_paths.
 
@@ -641,7 +641,7 @@ class DuplicateHandler:
         self,
         duplicates: list[str],
         files_to_upload: list[tuple[Path, str]],
-    ) -> dict[str, list[tuple[int, Optional[str]]]]:
+    ) -> dict[str, list[tuple[int, str | None]]]:
         """Look up IDs for all duplicates in their target upload folders.
 
         Args:
@@ -658,11 +658,11 @@ class DuplicateHandler:
         by_parent = self._group_by_parent_folder(dup_to_paths)
 
         # Initialize result structures
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]] = {}
+        duplicate_info: dict[str, list[tuple[int, str | None]]] = {}
         self._duplicate_rel_paths = {}
 
         # Group keys by parent_id for batching
-        parent_to_keys: dict[Optional[int], list[tuple[Optional[int], str]]] = {}
+        parent_to_keys: dict[int | None, list[tuple[int | None, str]]] = {}
         for key in by_parent:
             parent_id = key[0]
             if parent_id not in parent_to_keys:
@@ -686,9 +686,9 @@ class DuplicateHandler:
 
     def _lookup_duplicates_global(
         self,
-        keys: list[tuple[Optional[int], str]],
-        by_parent: dict[tuple[Optional[int], str], list[str]],
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
+        keys: list[tuple[int | None, str]],
+        by_parent: dict[tuple[int | None, str], list[str]],
+        duplicate_info: dict[str, list[tuple[int, str | None]]],
     ) -> None:
         """Look up duplicates using global search (when parent folder is unknown).
 
@@ -731,9 +731,9 @@ class DuplicateHandler:
     def _lookup_duplicates_in_folder(
         self,
         parent_id: int,
-        keys: list[tuple[Optional[int], str]],
-        by_parent: dict[tuple[Optional[int], str], list[str]],
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
+        keys: list[tuple[int | None, str]],
+        by_parent: dict[tuple[int | None, str], list[str]],
+        duplicate_info: dict[str, list[tuple[int, str | None]]],
     ) -> None:
         """Look up duplicates within a specific folder.
 
@@ -766,7 +766,7 @@ class DuplicateHandler:
     def _handle_single_duplicate(
         self,
         duplicate_name: str,
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]],
+        duplicate_info: dict[str, list[tuple[int, str | None]]],
         files_to_upload: list[tuple[Path, str]],
     ) -> None:
         """Resolve actions independently for each matching relative path."""
@@ -821,7 +821,7 @@ class DuplicateHandler:
         self,
         duplicate_name: str,
         files_to_upload: list[tuple[Path, str]],
-        specific_rel_path: Optional[str] = None,
+        specific_rel_path: str | None = None,
     ) -> None:
         """Mark matching relative paths for skipping."""
         paths = (
@@ -905,7 +905,7 @@ class DuplicateHandler:
 
     def _get_common_root_folder(
         self, files_to_upload: list[tuple[Path, str]]
-    ) -> Optional[str]:
+    ) -> str | None:
         """Get the common root folder if all files share one.
 
         Args:

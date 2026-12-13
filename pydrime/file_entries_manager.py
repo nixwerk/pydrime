@@ -3,7 +3,6 @@
 import logging
 import threading
 from collections.abc import Generator
-from typing import Optional
 
 from .api import DrimeClient
 from .config import config
@@ -34,16 +33,16 @@ class FileEntriesManager:
         self.root_folder_id = get_root_folder_id(config.execution_policy)
         self._cache: dict[str, list[FileEntry]] = {}
         # Cache for resolved folder paths: (base_parent_id, path) -> folder_id
-        self._folder_path_cache: dict[tuple[Optional[int], str], int] = {}
+        self._folder_path_cache: dict[tuple[int | None, str], int] = {}
         # Reverse mapping: folder_id -> list of (base_parent_id, path) cache keys
         # Used for efficient cache invalidation when folders are deleted/renamed
-        self._folder_id_to_paths: dict[int, list[tuple[Optional[int], str]]] = {}
+        self._folder_id_to_paths: dict[int, list[tuple[int | None, str]]] = {}
         # Lock for thread-safe folder path operations
         self._folder_lock = threading.Lock()
 
     def get_all_in_folder(
         self,
-        folder_id: Optional[int] = None,
+        folder_id: int | None = None,
         use_cache: bool = True,
         per_page: int = 100,
     ) -> list[FileEntry]:
@@ -117,9 +116,9 @@ class FileEntriesManager:
 
     def get_all_recursive(
         self,
-        folder_id: Optional[int] = None,
+        folder_id: int | None = None,
         path_prefix: str = "",
-        visited: Optional[set[int]] = None,
+        visited: set[int] | None = None,
         per_page: int = 100,
     ) -> list[tuple[FileEntry, str]]:
         """Recursively get all file entries in a folder and subfolders.
@@ -170,7 +169,7 @@ class FileEntriesManager:
         self,
         query: str,
         exact_match: bool = True,
-        entry_type: Optional[str] = None,
+        entry_type: str | None = None,
         per_page: int = 100,
     ) -> list[FileEntry]:
         """Search for file entries by name.
@@ -240,9 +239,9 @@ class FileEntriesManager:
     def find_folder_by_name(
         self,
         folder_name: str,
-        parent_id: Optional[int] = None,
+        parent_id: int | None = None,
         search_in_root: bool = True,
-    ) -> Optional[FileEntry]:
+    ) -> FileEntry | None:
         """Find a folder by exact name match.
 
         Args:
@@ -318,9 +317,9 @@ class FileEntriesManager:
 
     def iter_all_recursive(
         self,
-        folder_id: Optional[int] = None,
+        folder_id: int | None = None,
         path_prefix: str = "",
-        visited: Optional[set[int]] = None,
+        visited: set[int] | None = None,
         per_page: int = 100,
         batch_size: int = 50,
     ) -> "Generator[list[tuple[FileEntry, str]], None, None]":
@@ -428,9 +427,9 @@ class FileEntriesManager:
     def ensure_folder_path(
         self,
         folder_path: str,
-        base_parent_id: Optional[int] = None,
+        base_parent_id: int | None = None,
         create_if_missing: bool = True,
-    ) -> Optional[int]:
+    ) -> int | None:
         """Ensure all folders in the path exist, return the deepest folder's ID.
 
         This method walks through each component of the folder path, finding or
@@ -563,7 +562,7 @@ class FileEntriesManager:
 
     def _cache_folder_path(
         self,
-        cache_key: tuple[Optional[int], str],
+        cache_key: tuple[int | None, str],
         folder_id: int,
     ) -> None:
         """Add a folder path to the cache with reverse mapping for invalidation.
@@ -583,8 +582,8 @@ class FileEntriesManager:
     def get_cached_folder_id(
         self,
         folder_path: str,
-        base_parent_id: Optional[int] = None,
-    ) -> Optional[int]:
+        base_parent_id: int | None = None,
+    ) -> int | None:
         """Get folder ID from cache without making API calls.
 
         Returns None if not in cache (does NOT look up or create).
@@ -604,7 +603,7 @@ class FileEntriesManager:
         self,
         folder_path: str,
         folder_id: int,
-        base_parent_id: Optional[int] = None,
+        base_parent_id: int | None = None,
     ) -> None:
         """Manually add a folder path to the cache.
 
@@ -648,7 +647,7 @@ class FileEntriesManager:
     def invalidate_folder_path(
         self,
         folder_path: str,
-        base_parent_id: Optional[int] = None,
+        base_parent_id: int | None = None,
     ) -> None:
         """Invalidate cache for a folder path and all its children.
 

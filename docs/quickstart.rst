@@ -391,13 +391,17 @@ Find and optionally delete duplicate files:
 .. code-block:: bash
 
    # Show duplicates (dry run)
-   pydrime find-duplicates
+   pydrime file duplicates
 
    # Find in specific folder
-   pydrime find-duplicates --folder "My Documents" --recursive
+   pydrime file duplicates --folder "My Documents" --recursive
 
    # Actually delete duplicates
-   pydrime find-duplicates --delete
+   pydrime --yes file duplicates --delete
+
+Deletion prompts by default. In non-interactive or ``--quiet`` use, provide global
+``--yes``. With ``--json``, deletion without ``--yes`` returns ``interaction_required``
+and does not delete files.
 
 Storage Usage
 ~~~~~~~~~~~~~
@@ -444,12 +448,19 @@ Drime User and Integrity Operations
 
    pydrime whoami
    pydrime notifications --per-page 20 --page 1
+   pydrime update-entry 123 --name "report.pdf" --description "Quarterly report"
+   pydrime folder available-name "report.pdf" --parent 456 --workspace 123
+   pydrime file duplicates
    pydrime file verify-integrity 123 --file ./report.pdf
    pydrime file extract 321 --parent 0 --password
 
 The archive password option prompts using hidden input. Do not pass archive
 passwords as command-line values. Destructive file and workspace commands prompt
-for confirmation by default; pass ``--yes`` for non-interactive use.
+for confirmation by default; pass ``--yes`` for non-interactive use. In JSON mode,
+duplicate deletion without ``--yes`` returns ``interaction_required`` without deleting
+files. ``--json`` is rejected for ``vault lock`` and ``vault unlock`` (stdout is a
+shell protocol) and the long-running ``server restic``, ``server s3``, and
+``server webdav`` commands.
 
 Server Features
 ~~~~~~~~~~~~~~~

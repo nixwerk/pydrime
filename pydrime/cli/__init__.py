@@ -12,7 +12,7 @@ from ..models import SchemaValidationWarning
 from ..output import OutputFormatter
 
 from .download_command import download
-from .files_api_commands import available_name, cp, file_update, mv, restore
+from .files_api_commands import cp, update_entry, mv, restore
 from .file_management_commands import mkdir, rename, rm, share
 from .info_commands import pwd, stat
 from .init_command import init
@@ -22,7 +22,7 @@ from .server_commands import server
 from .special_views_commands import recent, starred, trash
 from .sync_command import sync
 from .upload_command import upload
-from .utility_commands import cd, find_duplicates, status, usage, validate
+from .utility_commands import cd, status, usage, validate
 from .vault_commands import vault
 from .workspace_commands import workspace
 from .workspace_api_commands import notifications, whoami
@@ -157,11 +157,10 @@ main.add_command(mkdir)
 main.add_command(rename)
 main.add_command(rm)
 main.add_command(share)
-main.add_command(file_update)
+main.add_command(update_entry)
 main.add_command(mv)
 main.add_command(cp)
 main.add_command(restore)
-main.add_command(available_name)
 
 # Upload/download/sync commands
 main.add_command(upload)
@@ -170,7 +169,6 @@ main.add_command(sync)
 
 # Validation and duplicate commands
 main.add_command(validate)
-main.add_command(find_duplicates)
 
 # Command groups
 main.add_command(vault)

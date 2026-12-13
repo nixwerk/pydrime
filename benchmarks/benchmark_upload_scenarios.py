@@ -34,7 +34,7 @@ logging.basicConfig(
 
 logging.getLogger("pydrime").setLevel(logging.WARNING)
 
-from pydrime.api import DrimeClient  # noqa: E402
+from pydrime.api import DrimeClient
 
 logger = logging.getLogger(__name__)
 

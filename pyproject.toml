@@ -44,6 +44,7 @@ server = ["pyrestserver>=0.1.1", "pys3local>=0.1.4", "pywebdavserver>=0.1.2"]
 dev = [
     "pytest>=7.0.0",
     "ruff>=0.1.0",
+    "build>=1.2.0",
 ]
 
 [project.scripts]

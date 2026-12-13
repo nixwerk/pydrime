@@ -1,6 +1,6 @@
 """Special views commands - recent, trash, and starred commands for pydrime CLI."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -33,7 +33,7 @@ from .api_command_helpers import resolve_workspace_id
 @click.pass_context
 def recent(
     ctx: Any,
-    workspace: Optional[int],
+    workspace: int | None,
     page: int,
     page_size: int,
     order_by: str,
@@ -159,7 +159,7 @@ def recent(
 @click.pass_context
 def trash(
     ctx: Any,
-    workspace: Optional[int],
+    workspace: int | None,
     page: int,
     page_size: int,
     order_by: str,
@@ -285,7 +285,7 @@ def trash(
 @click.pass_context
 def starred(
     ctx: Any,
-    workspace: Optional[int],
+    workspace: int | None,
     page: int,
     page_size: int,
     order_by: str,

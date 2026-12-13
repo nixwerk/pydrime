@@ -2,7 +2,7 @@
 
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import click
 from syncengine import (  # type: ignore[import-not-found]
@@ -162,10 +162,10 @@ def _display_sync_summary(out: OutputFormatter, stats: dict, dry_run: bool) -> N
 @click.pass_context
 def sync(
     ctx: Any,
-    path: Optional[str],
-    remote_path: Optional[str],
-    workspace: Optional[int],
-    config_file: Optional[str],
+    path: str | None,
+    remote_path: str | None,
+    workspace: int | None,
+    config_file: str | None,
     dry_run: bool,
     no_progress: bool,
     chunk_size: int,

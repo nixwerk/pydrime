@@ -29,9 +29,10 @@ import sys
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 # Fix Windows console encoding for Unicode characters
 if sys.platform == "win32":
@@ -47,8 +48,8 @@ logging.basicConfig(
 
 logging.getLogger("pydrime").setLevel(logging.WARNING)
 
-from pydrime.api import DrimeClient  # noqa: E402
-from pydrime.config import Config  # noqa: E402
+from pydrime.api import DrimeClient
+from pydrime.config import Config
 
 logger = logging.getLogger(__name__)
 

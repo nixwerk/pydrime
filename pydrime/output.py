@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 import sys
-from typing import Any, Optional
+from typing import Any
 
 import click
 from rich.console import Console
@@ -234,7 +234,7 @@ class OutputFormatter:
         self,
         data: list[dict],
         columns: list[str],
-        headers: Optional[dict[str, str]] = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         """Output data as a machine result or a human-readable table."""
         if not data:

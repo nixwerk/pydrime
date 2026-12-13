@@ -1,7 +1,8 @@
 """Upload command for pydrime CLI."""
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 import click
 from rich.progress import (
@@ -115,8 +116,8 @@ from .helpers import scan_directory
 def upload(
     ctx: Any,
     path: str,
-    remote_path: Optional[str],
-    workspace: Optional[int],
+    remote_path: str | None,
+    workspace: int | None,
     dry_run: bool,
     on_duplicate: str,
     workers: int,
@@ -334,29 +335,13 @@ def upload(
         )
 
         # Create sync pair for upload
-        # Try with parent_id first (syncengine >= 0.2.2)
-        try:
-            pair = SyncPair(
-                source=source_path,
-                destination=effective_remote_path,
-                sync_mode=SyncMode.SOURCE_TO_DESTINATION,
-                storage_id=workspace,
-                parent_id=current_folder_id,
-            )
-        except TypeError:
-            # Fallback for older syncengine versions without parent_id support
-            pair = SyncPair(
-                source=source_path,
-                destination=effective_remote_path,
-                sync_mode=SyncMode.SOURCE_TO_DESTINATION,
-                storage_id=workspace,
-            )
-            if current_folder_id:
-                out.warning(
-                    "Your syncengine version doesn't support parent_id. "
-                    "Please upgrade: pip install -U syncengine>=0.2.2"
-                )
-
+        pair = SyncPair(
+            source=source_path,
+            destination=effective_remote_path,
+            sync_mode=SyncMode.SOURCE_TO_DESTINATION,
+            storage_id=workspace,
+            parent_id=current_folder_id,
+        )
         # Create progress tracker if progress display is enabled
         progress_display: Any = None
         if no_progress or out.quiet or out.json_output:
@@ -491,10 +476,10 @@ def _upload_single_file(
     ctx: Any,
     client: DrimeClient,
     source_path: Path,
-    remote_path: Optional[str],
+    remote_path: str | None,
     workspace: int,
-    current_folder_id: Optional[int],
-    current_folder_name: Optional[str],
+    current_folder_id: int | None,
+    current_folder_name: str | None,
     dry_run: bool,
     on_duplicate: str,
     no_progress: bool,
@@ -578,7 +563,7 @@ def _upload_single_file(
             progress_display = None
 
         try:
-            progress_callback_fn: Optional[Callable[[int, int], None]] = None
+            progress_callback_fn: Callable[[int, int], None] | None = None
             if progress_display:
                 progress_display.start()
                 file_size = file_path.stat().st_size
@@ -711,8 +696,7 @@ def _upload_single_file(
                     out.info(f"Entry ID: {verified_upload.entry_id}")
                     out.info(f"Local SHA-256: {verified_upload.local_sha256}")
                     out.info(
-                        "Server SHA-256: "
-                        f"{verification.server_sha256 or 'unavailable'}"
+                        f"Server SHA-256: {verification.server_sha256 or 'unavailable'}"
                     )
                     out.info(f"Reason: {verification.reason or 'unavailable'}")
                 elif validation_failed:

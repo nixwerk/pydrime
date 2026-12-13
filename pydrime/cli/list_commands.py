@@ -1,6 +1,6 @@
 """List commands - ls and du commands for pydrime CLI."""
 
-from typing import Any, Optional
+from typing import Any
 
 import click
 
@@ -39,15 +39,15 @@ from .api_command_helpers import resolve_workspace_id
 @click.pass_context
 def ls(
     ctx: Any,
-    parent_identifier: Optional[str],
+    parent_identifier: str | None,
     deleted: bool,
     starred: bool,
     recent: bool,
     shared: bool,
-    folder_hash: Optional[str],
-    workspace: Optional[int],
-    query: Optional[str],
-    type: Optional[str],
+    folder_hash: str | None,
+    workspace: int | None,
+    query: str | None,
+    type: str | None,
     recursive: bool,
     page: int,
     page_size: int,
@@ -288,15 +288,15 @@ def ls(
 @click.pass_context
 def du(
     ctx: Any,
-    parent_identifier: Optional[str],
+    parent_identifier: str | None,
     deleted: bool,
     starred: bool,
     recent: bool,
     shared: bool,
-    page: Optional[str],
-    workspace: Optional[int],
-    query: Optional[str],
-    type: Optional[str],
+    page: str | None,
+    workspace: int | None,
+    query: str | None,
+    type: str | None,
 ) -> None:
     """Show disk usage information for files and folders.
 

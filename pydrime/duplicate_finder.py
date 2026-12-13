@@ -2,7 +2,6 @@
 
 import re
 from collections import defaultdict
-from typing import Optional
 
 from .file_entries_manager import FileEntriesManager
 from .models import FileEntry
@@ -54,7 +53,7 @@ class DuplicateFileFinder:
         self.out = out
 
     def find_duplicates(
-        self, folder_id: Optional[int] = None, recursive: bool = False
+        self, folder_id: int | None = None, recursive: bool = False
     ) -> dict[str, list[FileEntry]]:
         """Find duplicate files in a folder.
 
@@ -94,9 +93,9 @@ class DuplicateFileFinder:
 
     def _scan_single_folder(
         self,
-        folder_id: Optional[int],
+        folder_id: int | None,
         duplicates: dict[str, list[FileEntry]],
-        folder_name: Optional[str] = None,
+        folder_name: str | None = None,
     ) -> None:
         """Scan a single folder for duplicates.
 
@@ -122,9 +121,7 @@ class DuplicateFileFinder:
 
         # Group by (base_name, parent_id) - files with same base name in same folder
         # Base name strips suffixes like (1), (2) etc.
-        file_groups: dict[tuple[str, Optional[int]], list[FileEntry]] = defaultdict(
-            list
-        )
+        file_groups: dict[tuple[str, int | None], list[FileEntry]] = defaultdict(list)
 
         for file_entry in files:
             base_name = get_base_name(file_entry.name)
@@ -143,9 +140,9 @@ class DuplicateFileFinder:
 
     def _scan_folder_recursive(
         self,
-        folder_id: Optional[int],
+        folder_id: int | None,
         duplicates: dict[str, list[FileEntry]],
-        visited: Optional[set[int]] = None,
+        visited: set[int] | None = None,
         folder_path: str = "/",
     ) -> None:
         """Recursively scan folders for duplicates.
@@ -178,9 +175,7 @@ class DuplicateFileFinder:
         folders = [entry for entry in entries if entry.is_folder]
 
         # Find duplicates in current folder using base names
-        file_groups: dict[tuple[str, Optional[int]], list[FileEntry]] = defaultdict(
-            list
-        )
+        file_groups: dict[tuple[str, int | None], list[FileEntry]] = defaultdict(list)
 
         for file_entry in files:
             base_name = get_base_name(file_entry.name)

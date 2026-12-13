@@ -1,7 +1,6 @@
 """Tests for duplicate file handler."""
 
 from pathlib import Path
-from typing import Optional
 from unittest.mock import MagicMock
 
 import pytest
@@ -383,7 +382,7 @@ class TestParentFolderContext:
         # Mock the entries_manager.find_folder_by_name method
         def mock_find_folder(
             folder_name: str,
-            parent_id: Optional[int] = None,
+            parent_id: int | None = None,
             search_in_root: bool = True,
         ):
             if folder_name == "backup" and parent_id is None:
@@ -671,7 +670,7 @@ class TestDisplayDuplicates:
         files_to_upload = [(test_file, "test.txt")]
 
         file_duplicates = ["test.txt"]
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]] = {
+        duplicate_info: dict[str, list[tuple[int, str | None]]] = {
             "test.txt": [(123, "/path1/test.txt"), (456, "/path2/test.txt")]
         }
 
@@ -692,7 +691,7 @@ class TestDisplayDuplicates:
         files_to_upload = [(test_file, "test.txt")]
 
         file_duplicates = ["test.txt"]
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]] = {
+        duplicate_info: dict[str, list[tuple[int, str | None]]] = {
             "test.txt": [(789, "/path/test.txt")]
         }
 
@@ -713,7 +712,7 @@ class TestDisplayDuplicates:
         files_to_upload = [(test_file, "test.txt")]
 
         file_duplicates = ["test.txt"]
-        duplicate_info: dict[str, list[tuple[int, Optional[str]]]] = {}
+        duplicate_info: dict[str, list[tuple[int, str | None]]] = {}
 
         # This should exercise line 168 (no ID display)
         handler._display_duplicate_summary(
@@ -779,7 +778,7 @@ class TestFolderResolution:
         # Mock the entries_manager.find_folder_by_name method
         def mock_find_folder(
             folder_name: str,
-            parent_id: Optional[int] = None,
+            parent_id: int | None = None,
             search_in_root: bool = True,
         ):
             if folder_name == "subfolder" and parent_id == 100:

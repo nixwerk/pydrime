@@ -143,8 +143,7 @@ def parse_integrity_response(
             server_sha256=server,
             status=IntegrityStatus.UNVERIFIED,
             reason=(
-                "inconsistent integrity response: "
-                "verified=true but server hash differs"
+                "inconsistent integrity response: verified=true but server hash differs"
             ),
         )
 
