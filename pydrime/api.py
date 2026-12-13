@@ -1481,7 +1481,9 @@ class DrimeClient(SharingMixin):
                     json={"key": key, "uploadId": upload_id},
                 )
             except Exception:
-                pass
+                logger.exception(
+                    "Could not abort multipart upload after state persistence failed"
+                )
             raise DrimeUploadError(
                 f"Could not persist multipart session: {persistence_error}"
             ) from persistence_error
@@ -2059,8 +2061,9 @@ class DrimeClient(SharingMixin):
                             workspace_id=workspace_id,
                         )
                     except Exception:
-                        # Ignore deletion errors, just proceed with retry
-                        pass
+                        logger.exception(
+                            "Could not delete incomplete upload before retry"
+                        )
 
         # All retries exhausted
         raise DrimeUploadError(

@@ -121,7 +121,7 @@ class Config:
                 )
             profiles = data.get("profiles", {})
             if not isinstance(profiles, dict):
-                raise ValueError("The profiles setting must be a table.")
+                raise TypeError("The profiles setting must be a table.")
             self._profiles = {
                 str(name): deepcopy(profile)
                 for name, profile in profiles.items()

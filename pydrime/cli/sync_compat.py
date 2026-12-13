@@ -41,7 +41,7 @@ def parse_sync_mode(value: str) -> SyncMode:
         If the value is not a supported canonical mode or documented alias.
     """
     if not isinstance(value, str):
-        raise ValueError("Sync mode must be a string")
+        raise ValueError("Sync mode must be a string")  # noqa: TRY004
 
     normalized = _MODE_ALIASES.get(value.lower(), value)
     return SyncMode.from_string(normalized)
@@ -75,7 +75,7 @@ def load_sync_pairs_config(path: str | Path) -> list[dict[str, Any]]:
         ) from error
 
     if not isinstance(data, list):
-        raise ValueError("Sync config must contain a JSON list of sync pairs")
+        raise ValueError("Sync config must contain a JSON list of sync pairs")  # noqa: TRY004
 
     normalized_pairs: list[dict[str, Any]] = []
     required_fields = {"local", "remote", "syncMode"}
@@ -92,7 +92,7 @@ def load_sync_pairs_config(path: str | Path) -> list[dict[str, Any]]:
 
     for index, item in enumerate(data):
         if not isinstance(item, dict):
-            raise ValueError(f"Sync pair at index {index} must be a JSON object")
+            raise ValueError(f"Sync pair at index {index} must be a JSON object")  # noqa: TRY004
 
         missing = required_fields - item.keys()
         if missing:
@@ -111,7 +111,7 @@ def load_sync_pairs_config(path: str | Path) -> list[dict[str, Any]]:
                 f"Sync pair at index {index}: local must be a non-empty string"
             )
         if not isinstance(item["remote"], str):
-            raise ValueError(f"Sync pair at index {index}: remote must be a string")
+            raise ValueError(f"Sync pair at index {index}: remote must be a string")  # noqa: TRY004
 
         pair = dict(item)
         try:

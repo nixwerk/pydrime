@@ -70,7 +70,7 @@ def resolve_workspace_identifier(
             return policy.resolve_workspace(workspace_id) if policy else workspace_id
         raise ValueError("Workspace ID must be a non-negative integer")
     if not isinstance(identifier, str):
-        raise ValueError("Workspace identifier must be an ID or name")
+        raise ValueError("Workspace identifier must be an ID or name")  # noqa: TRY004
 
     identifier = identifier.strip()
     if not identifier:

@@ -209,19 +209,21 @@ class TestConfigCurrentFolder:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                config.save_current_folder(480432024)
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            config.save_current_folder(480432024)
 
-                # Check that folder ID was saved
-                assert config.current_folder_id == 480432024
-                assert config.get_current_folder() == 480432024
+            # Check that folder ID was saved
+            assert config.current_folder_id == 480432024
+            assert config.get_current_folder() == 480432024
 
-                # Check that it was written to file
-                assert config_file.exists()
-                content = config_file.read_text()
-                assert "CURRENT_FOLDER_ID=480432024" in content
+            # Check that it was written to file
+            assert config_file.exists()
+            content = config_file.read_text()
+            assert "CURRENT_FOLDER_ID=480432024" in content
 
     @patch.dict("os.environ", {}, clear=True)
     def test_save_current_folder_root(self, tmp_path):
@@ -229,13 +231,15 @@ class TestConfigCurrentFolder:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                config.save_current_folder(None)
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            config.save_current_folder(None)
 
-                assert config.current_folder_id is None
-                assert config.get_current_folder() is None
+            assert config.current_folder_id is None
+            assert config.get_current_folder() is None
 
     @patch.dict("os.environ", {}, clear=True)
     def test_load_current_folder_from_file(self, tmp_path):
@@ -247,10 +251,12 @@ class TestConfigCurrentFolder:
         # Write config file with folder ID
         config_file.write_text("CURRENT_FOLDER_ID=480432024\n")
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                assert config.get_current_folder() == 480432024
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            assert config.get_current_folder() == 480432024
 
     @patch.dict("os.environ", {}, clear=True)
     def test_update_current_folder(self, tmp_path):
@@ -258,22 +264,24 @@ class TestConfigCurrentFolder:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
 
-                # Set initial folder
-                config.save_current_folder(123)
-                assert config.get_current_folder() == 123
+            # Set initial folder
+            config.save_current_folder(123)
+            assert config.get_current_folder() == 123
 
-                # Update to new folder
-                config.save_current_folder(456)
-                assert config.get_current_folder() == 456
+            # Update to new folder
+            config.save_current_folder(456)
+            assert config.get_current_folder() == 456
 
-                # Check file only has one CURRENT_FOLDER_ID line
-                content = config_file.read_text()
-                assert content.count("CURRENT_FOLDER_ID") == 1
-                assert "CURRENT_FOLDER_ID=456" in content
+            # Check file only has one CURRENT_FOLDER_ID line
+            content = config_file.read_text()
+            assert content.count("CURRENT_FOLDER_ID") == 1
+            assert "CURRENT_FOLDER_ID=456" in content
 
 
 class TestConfigDefaultWorkspace:
@@ -285,19 +293,21 @@ class TestConfigDefaultWorkspace:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                config.save_default_workspace(5)
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            config.save_default_workspace(5)
 
-                # Check that workspace ID was saved
-                assert config.default_workspace_id == 5
-                assert config.get_default_workspace() == 5
+            # Check that workspace ID was saved
+            assert config.default_workspace_id == 5
+            assert config.get_default_workspace() == 5
 
-                # Check that it was written to file
-                assert config_file.exists()
-                content = config_file.read_text()
-                assert "DEFAULT_WORKSPACE_ID=5" in content
+            # Check that it was written to file
+            assert config_file.exists()
+            content = config_file.read_text()
+            assert "DEFAULT_WORKSPACE_ID=5" in content
 
     @patch.dict("os.environ", {}, clear=True)
     def test_save_default_workspace_none(self, tmp_path):
@@ -305,13 +315,15 @@ class TestConfigDefaultWorkspace:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                config.save_default_workspace(None)
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            config.save_default_workspace(None)
 
-                assert config.default_workspace_id is None
-                assert config.get_default_workspace() is None
+            assert config.default_workspace_id is None
+            assert config.get_default_workspace() is None
 
     @patch.dict("os.environ", {}, clear=True)
     def test_load_default_workspace_from_file(self, tmp_path):
@@ -323,10 +335,12 @@ class TestConfigDefaultWorkspace:
         # Write config file with workspace ID
         config_file.write_text("DEFAULT_WORKSPACE_ID=10\n")
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                assert config.get_default_workspace() == 10
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            assert config.get_default_workspace() == 10
 
     @patch.dict("os.environ", {}, clear=True)
     def test_update_default_workspace(self, tmp_path):
@@ -334,22 +348,24 @@ class TestConfigDefaultWorkspace:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
 
-                # Set initial workspace
-                config.save_default_workspace(5)
-                assert config.get_default_workspace() == 5
+            # Set initial workspace
+            config.save_default_workspace(5)
+            assert config.get_default_workspace() == 5
 
-                # Update to new workspace
-                config.save_default_workspace(10)
-                assert config.get_default_workspace() == 10
+            # Update to new workspace
+            config.save_default_workspace(10)
+            assert config.get_default_workspace() == 10
 
-                # Check file only has one DEFAULT_WORKSPACE_ID line
-                content = config_file.read_text()
-                assert content.count("DEFAULT_WORKSPACE_ID") == 1
-                assert "DEFAULT_WORKSPACE_ID=10" in content
+            # Check file only has one DEFAULT_WORKSPACE_ID line
+            content = config_file.read_text()
+            assert content.count("DEFAULT_WORKSPACE_ID") == 1
+            assert "DEFAULT_WORKSPACE_ID=10" in content
 
     @patch.dict("os.environ", {}, clear=True)
     def test_default_workspace_zero(self, tmp_path):
@@ -357,14 +373,16 @@ class TestConfigDefaultWorkspace:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                # Save with None should result in empty value
-                config.save_default_workspace(None)
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            # Save with None should result in empty value
+            config.save_default_workspace(None)
 
-                content = config_file.read_text()
-                assert "DEFAULT_WORKSPACE_ID=" in content
+            content = config_file.read_text()
+            assert "DEFAULT_WORKSPACE_ID=" in content
 
 
 class TestConfigFileLoading:
@@ -381,14 +399,14 @@ class TestConfigFileLoading:
         original_cwd = os.getcwd()
         try:
             os.chdir(tmp_path)
-            with patch.object(Config, "CONFIG_DIR", tmp_path / "config"):
-                with patch.object(
-                    Config, "CONFIG_FILE", tmp_path / "config" / "config"
-                ):
-                    config = Config()
-                    assert config.token is None
-                    config.activate_profile(dotenv_path=env_file)
-                    assert config.token == "dotenv_token"
+            with (
+                patch.object(Config, "CONFIG_DIR", tmp_path / "config"),
+                patch.object(Config, "CONFIG_FILE", tmp_path / "config" / "config"),
+            ):
+                config = Config()
+                assert config.token is None
+                config.activate_profile(dotenv_path=env_file)
+                assert config.token == "dotenv_token"
         finally:
             os.chdir(original_cwd)
 
@@ -402,11 +420,13 @@ class TestConfigFileLoading:
         # Write config file with invalid folder ID
         config_file.write_text("CURRENT_FOLDER_ID=not_a_number\n")
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                # Should silently ignore the invalid value
-                assert config.get_current_folder() is None
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            # Should silently ignore the invalid value
+            assert config.get_current_folder() is None
 
     @patch.dict("os.environ", {}, clear=True)
     def test_load_config_with_invalid_workspace_id(self, tmp_path):
@@ -418,11 +438,13 @@ class TestConfigFileLoading:
         # Write config file with invalid workspace ID
         config_file.write_text("DEFAULT_WORKSPACE_ID=not_a_number\n")
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                # Should silently ignore the invalid value
-                assert config.get_default_workspace() == 0
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            # Should silently ignore the invalid value
+            assert config.get_default_workspace() == 0
 
     @patch.dict("os.environ", {}, clear=True)
     def test_load_config_with_corrupted_file(self, tmp_path):
@@ -431,10 +453,11 @@ class TestConfigFileLoading:
         config_file = config_dir / "config"
         config_dir.mkdir(parents=True)
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                # Mock file opening to raise an exception
-                with patch("builtins.open", side_effect=PermissionError("No access")):
-                    config = Config()
-                    # Should silently ignore the error and continue
-                    assert config.api_key is None
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+            patch("builtins.open", side_effect=PermissionError("No access")),
+        ):
+            config = Config()
+            # Should silently ignore the error and continue
+            assert config.api_key is None
