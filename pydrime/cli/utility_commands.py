@@ -294,8 +294,8 @@ def validate(
                             if ws.get("id") == workspace:
                                 workspace_name = ws.get("name")
                                 break
-                except (DrimeAPIError, Exception):
-                    pass
+                except DrimeAPIError as exc:
+                    out.warning(f"Could not retrieve workspace name: {exc}")
 
                 if workspace_name:
                     out.info(f"Workspace: {workspace_name} ({workspace})")
@@ -411,8 +411,8 @@ def validate(
                 # Also try looking up just the filename if full path doesn't match
                 file_name = Path(rel_path).name
                 matching_entry = None
-                for path, entry in remote_file_map.items():
-                    if Path(path).name == file_name:
+                for remote_file_path, entry in remote_file_map.items():
+                    if Path(remote_file_path).name == file_name:
                         matching_entry = entry
                         break
 
