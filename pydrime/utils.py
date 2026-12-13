@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import fnmatch
+import logging
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -423,6 +424,7 @@ def verify_remote_files_have_users(
         )
 
     except Exception as e:
+        logging.getLogger(__name__).debug("File verification failed", exc_info=True)
         error_msg = f"Error verifying files: {e}"
         if verbose:
             print(f"  ! {error_msg}")

@@ -459,6 +459,7 @@ def sync(
                     }
                 )
             except Exception as e:
+                logger.debug("Sync pair failed", exc_info=True)
                 out.error(f"Error for pair {i + 1}: {e}")
                 all_stats.append(
                     {
@@ -648,5 +649,6 @@ def sync(
         out.error(f"API error: {e}")
         ctx.exit(1)
     except Exception as e:
+        logger.debug("Sync command failed", exc_info=True)
         out.error(f"Error: {e}")
         ctx.exit(1)

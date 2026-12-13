@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import glob as glob_module
+import logging
 import tempfile
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -443,6 +444,9 @@ def vault_ls(
                         decrypted_name = decrypt_filename(vault_key, name, name_iv)
                         name = decrypted_name
                     except Exception as e:
+                        logging.getLogger(__name__).debug(
+                            "Vault filename decryption failed", exc_info=True
+                        )
                         # If decryption fails, keep encrypted name and add indicator
                         if not out.quiet:
                             entry_id = entry.get("id")
@@ -858,6 +862,9 @@ def vault_download(
                 return True
 
             except Exception as e:
+                logging.getLogger(__name__).debug(
+                    "Vault download failed", exc_info=True
+                )
                 out.error(f"Failed to download {original_filename}: {e}")
                 return False
 
@@ -1164,6 +1171,9 @@ def vault_upload(
                     folder_id_cache[folder_path] = folder_id
                     return folder_id
             except Exception as e:
+                logging.getLogger(__name__).debug(
+                    "Vault folder creation failed", exc_info=True
+                )
                 out.error(f"Failed to create folder '{folder_path}': {e}")
 
             return None
@@ -1225,6 +1235,7 @@ def vault_upload(
                 return True
 
             except Exception as e:
+                logging.getLogger(__name__).debug("Vault upload failed", exc_info=True)
                 out.error(f"Failed to upload {rel_path}: {e}")
                 return False
 

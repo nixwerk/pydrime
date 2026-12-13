@@ -133,6 +133,7 @@ def test_unicode_folder_duplicate_detection(
         parent_id1 = result.get("fileEntry", {}).get("parent_id")
         print_success(f"  Uploaded to 'u/' (id={file_id1}, parent={parent_id1})")
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"  Failed to upload to 'u/': {e}")
         cleanup_file(temp_file)
         return {"error": str(e)}
@@ -220,6 +221,7 @@ def test_same_folder_real_duplicate(client: DrimeClient, workspace_id: int) -> d
         file_id1 = result.get("fileEntry", {}).get("id")
         print_success(f"  Uploaded (id={file_id1})")
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"  Failed to upload: {e}")
         cleanup_file(temp_file)
         return {"error": str(e)}
@@ -302,6 +304,7 @@ def test_multiple_files_same_name_different_folders(
         file_id1 = result.get("fileEntry", {}).get("id")
         print_success(f"  Uploaded (id={file_id1})")
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"  Failed to upload: {e}")
         cleanup_file(temp_file1)
         return {"error": str(e)}
@@ -420,6 +423,7 @@ def test_nfc_nfd_folder_handling(client: DrimeClient, workspace_id: int) -> dict
         parent_id1 = result.get("fileEntry", {}).get("parent_id")
         print_success(f"  Uploaded (id={file_id1}, parent={parent_id1})")
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"  Failed to upload: {e}")
         cleanup_file(temp_file1)
         return {"error": str(e)}
@@ -502,6 +506,7 @@ def test_duplicate_rel_paths_mapping(client: DrimeClient, workspace_id: int) -> 
         file_id1 = result.get("fileEntry", {}).get("id")
         print_success(f"  Uploaded (id={file_id1})")
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"  Failed: {e}")
         cleanup_file(temp_file1)
         return {"error": str(e)}
@@ -626,6 +631,7 @@ def main():
             print_error("Could not verify API connection")
             sys.exit(1)
     except Exception as e:
+        logger.debug("Benchmark initialization failed", exc_info=True)
         print_error(f"Failed to initialize client: {e}")
         sys.exit(1)
 
@@ -667,6 +673,7 @@ def main():
         print_warning("\nBenchmark interrupted by user")
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

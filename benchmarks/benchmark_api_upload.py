@@ -181,6 +181,7 @@ def validate_upload_by_id(
         return True, ""
 
     except Exception as e:
+        logger.debug("Benchmark validation failed", exc_info=True)
         return False, f"Validation error: {e}"
 
 
@@ -242,6 +243,7 @@ def validate_file_in_folder(
         return False, None, f"File '{file_name}' not found in folder"
 
     except Exception as e:
+        logger.debug("Benchmark validation failed", exc_info=True)
         return False, None, f"Validation error: {e}"
 
 
@@ -425,6 +427,7 @@ def test_upload_to_folder_depth(
         )
 
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print(f"FAILED ({e})")
         return TestResult(
             name=test_name,
@@ -565,6 +568,7 @@ def test_upload_replace(
             cleanup_file(temp_file_v2)
 
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print(f"FAILED ({e})")
         return TestResult(
             name=test_name,
@@ -654,6 +658,7 @@ def test_full_cycle(
             details["steps"].append(("validate_v1", True, ""))
 
     except Exception as e:
+        logger.debug("Benchmark step failed", exc_info=True)
         print(f"FAILED ({e})")
         details["steps"].append(("validate_v1", False, str(e)))
 
@@ -677,6 +682,7 @@ def test_full_cycle(
             details["steps"].append(("replace", True, f"id={file_id_v2}"))
 
     except Exception as e:
+        logger.debug("Benchmark step failed", exc_info=True)
         print(f"FAILED ({e})")
         details["steps"].append(("replace", False, str(e)))
 
@@ -703,6 +709,7 @@ def test_full_cycle(
             details["steps"].append(("validate_v2", True, ""))
 
     except Exception as e:
+        logger.debug("Benchmark step failed", exc_info=True)
         print(f"FAILED ({e})")
         details["steps"].append(("validate_v2", False, str(e)))
 
@@ -722,6 +729,7 @@ def test_full_cycle(
             details["steps"].append(("remove", False, "No file ID"))
 
     except Exception as e:
+        logger.debug("Benchmark step failed", exc_info=True)
         print(f"FAILED ({e})")
         details["steps"].append(("remove", False, str(e)))
 
@@ -864,6 +872,7 @@ def main():
             print_error("Could not verify API connection")
             sys.exit(1)
     except Exception as e:
+        logger.debug("Benchmark initialization failed", exc_info=True)
         print_error(f"Failed to initialize client: {e}")
         sys.exit(1)
 
@@ -902,6 +911,7 @@ def main():
         print_warning("\nBenchmark interrupted by user")
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

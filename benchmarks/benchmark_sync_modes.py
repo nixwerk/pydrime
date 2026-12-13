@@ -394,7 +394,7 @@ def main():
         if "base_dir" in locals() and "remote_folder" in locals():
             cleanup_test_folder(remote_folder, base_dir)
         sys.exit(130)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report unexpected benchmark failures
         print(f"\n\n[ERROR] Unexpected error: {e}")
         import traceback
 

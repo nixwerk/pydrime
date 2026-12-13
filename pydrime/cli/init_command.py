@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import click
@@ -89,5 +90,6 @@ def init(ctx: Any, api_key: str | None) -> None:
     except click.exceptions.Exit:
         raise
     except Exception as exc:
+        logging.getLogger(__name__).debug("Initialization failed", exc_info=True)
         out.error(f"Initialization failed: {exc}")
         ctx.exit(1)

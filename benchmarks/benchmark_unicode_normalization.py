@@ -220,6 +220,7 @@ def test_unicode_folder_pairs(client: DrimeClient, workspace_id: int) -> dict:
                 "parent_id": parent_id1,
             }
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             print(f"FAILED: {e}")
             pair_result["upload1"] = {"success": False, "error": str(e)}
 
@@ -257,6 +258,7 @@ def test_unicode_folder_pairs(client: DrimeClient, workspace_id: int) -> dict:
                         f"    Different parents: {parent_id1} vs {parent_id2}"
                     )
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             error_str = str(e)
             print(f"FAILED: {e}")
             pair_result["upload2"] = {"success": False, "error": error_str}
@@ -351,6 +353,7 @@ def test_same_folder_nfc_nfd(client: DrimeClient, workspace_id: int) -> dict:
             print(f"SUCCESS (parent={parent_id_nfc})")
             test_result["nfc_upload"] = {"success": True, "parent_id": parent_id_nfc}
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             print(f"FAILED: {e}")
             test_result["nfc_upload"] = {"success": False, "error": str(e)}
 
@@ -378,6 +381,7 @@ def test_same_folder_nfc_nfd(client: DrimeClient, workspace_id: int) -> dict:
             else:
                 print_success("    Different parent folders (as expected)")
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             print(f"FAILED: {e}")
             test_result["nfd_upload"] = {"success": False, "error": str(e)}
             if "duplicate" in str(e).lower():
@@ -465,6 +469,7 @@ def test_ascii_vs_lookalike(client: DrimeClient, workspace_id: int) -> dict:
                 "parent_id": parent_id_ascii,
             }
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             pair_result["ascii_upload"] = {"success": False, "error": str(e)}
 
         time.sleep(0.3)
@@ -492,6 +497,7 @@ def test_ascii_vs_lookalike(client: DrimeClient, workspace_id: int) -> dict:
             else:
                 print_success("    Correctly differentiated")
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             pair_result["unicode_upload"] = {"success": False, "error": str(e)}
             if "duplicate" in str(e).lower():
                 pair_result["confused"] = True
@@ -563,6 +569,7 @@ def test_list_after_upload(client: DrimeClient, workspace_id: int) -> dict:
                 }
             )
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             print(f"FAILED: {e}")
             results["uploads"].append(
                 {
@@ -604,6 +611,7 @@ def test_list_after_upload(client: DrimeClient, workspace_id: int) -> dict:
                 print(f"      NFC: {unicodedata.normalize('NFC', name)!r}")
                 print(f"      NFD: {unicodedata.normalize('NFD', name)!r}")
         except Exception as e:
+            logger.debug("Benchmark listing failed", exc_info=True)
             print_warning(f"  Could not list parent {parent_id}: {e}")
 
     # Cleanup
@@ -684,6 +692,7 @@ def main():
             print_error("Could not verify API connection")
             sys.exit(1)
     except Exception as e:
+        logger.debug("Benchmark initialization failed", exc_info=True)
         print_error(f"Failed to initialize client: {e}")
         sys.exit(1)
 
@@ -717,6 +726,7 @@ def main():
         print_warning("\nBenchmark interrupted by user")
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

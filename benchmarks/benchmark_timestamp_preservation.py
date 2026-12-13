@@ -403,7 +403,7 @@ def main():
     except KeyboardInterrupt:
         print_warning("\nBenchmark interrupted by user")
         sys.exit(130)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report unexpected benchmark failures
         print_error(f"Unexpected error: {e}")
         import traceback
 

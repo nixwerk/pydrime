@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import click
@@ -511,6 +512,7 @@ def vault_sync(
         out.error(f"API error: {e}")
         ctx.exit(1)
     except Exception as e:
+        logging.getLogger(__name__).debug("Vault sync failed", exc_info=True)
         out.error(f"Error: {e}")
         import traceback
 

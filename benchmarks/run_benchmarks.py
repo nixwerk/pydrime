@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import logging
 import subprocess
 import sys
 import time
@@ -154,6 +155,7 @@ def run_benchmark(
         )
 
     except Exception as e:
+        logging.getLogger(__name__).debug("Benchmark execution failed", exc_info=True)
         duration = time.time() - start_time
         if verbose:
             print(f"\n[ERROR] {name} failed with exception: {e}")

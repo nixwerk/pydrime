@@ -143,6 +143,7 @@ def test_upload_and_cleanup(
 
         return True, ""
     except Exception as e:
+        logger.debug("Benchmark validation failed", exc_info=True)
         print("FAILED")
         return False, str(e)
 
@@ -203,6 +204,7 @@ def test_existing_folder_structure(client: DrimeClient, workspace_id: int) -> di
         setup_file_id = result.get("fileEntry", {}).get("id")
         print_success(f"Created folder structure with setup file (id={setup_file_id})")
     except Exception as e:
+        logger.debug("Benchmark setup failed", exc_info=True)
         print_error(f"Failed to create folder structure: {e}")
         cleanup_file(temp_file)
         return {"error": str(e)}
@@ -262,6 +264,7 @@ def test_delete_and_reupload(client: DrimeClient, workspace_id: int) -> dict:
         print_success(f"Initial upload successful (id={file_id1})")
         results["initial_upload"] = {"success": True, "file_id": file_id1}
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"Initial upload failed: {e}")
         cleanup_file(temp_file)
         return {"initial_upload": {"success": False, "error": str(e)}}
@@ -273,6 +276,7 @@ def test_delete_and_reupload(client: DrimeClient, workspace_id: int) -> dict:
         print_success("Deleted to trash")
         results["delete_to_trash"] = {"success": True}
     except Exception as e:
+        logger.debug("Benchmark deletion failed", exc_info=True)
         print_error(f"Delete to trash failed: {e}")
         results["delete_to_trash"] = {"success": False, "error": str(e)}
 
@@ -290,6 +294,7 @@ def test_delete_and_reupload(client: DrimeClient, workspace_id: int) -> dict:
         # Cleanup
         client.delete_file_entries([file_id2], delete_forever=True)
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"Immediate re-upload failed: {e}")
         results["immediate_reupload"] = {"success": False, "error": str(e)}
 
@@ -308,6 +313,7 @@ def test_delete_and_reupload(client: DrimeClient, workspace_id: int) -> dict:
         # Cleanup
         client.delete_file_entries([file_id3], delete_forever=True)
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print_error(f"Delayed re-upload failed: {e}")
         results["delayed_reupload"] = {"success": False, "error": str(e)}
 
@@ -422,6 +428,7 @@ def test_rapid_uploads(client: DrimeClient, workspace_id: int) -> dict:
             if file_id:
                 client.delete_file_entries([file_id], delete_forever=True)
         except Exception as e:
+            logger.debug("Benchmark upload failed", exc_info=True)
             results["uploads"].append({"index": i, "success": False, "error": str(e)})
             results["failures"] += 1
             print(f"  Upload {i}: FAILED - {e}")
@@ -478,6 +485,7 @@ def test_presign_entry_flow(client: DrimeClient, workspace_id: int) -> dict:
         print_success(f"Presign OK, key: {key}")
         results["presign"] = {"success": True, "key": key}
     except Exception as e:
+        logger.debug("Benchmark presign failed", exc_info=True)
         print_error(f"Presign failed: {e}")
         cleanup_file(temp_file)
         return {"presign": {"success": False, "error": str(e)}}
@@ -503,6 +511,7 @@ def test_presign_entry_flow(client: DrimeClient, workspace_id: int) -> dict:
         print_success(f"S3 upload OK, status: {response.status_code}")
         results["s3_upload"] = {"success": True, "status": response.status_code}
     except Exception as e:
+        logger.debug("Benchmark S3 upload failed", exc_info=True)
         print_error(f"S3 upload failed: {e}")
         cleanup_file(temp_file)
         results["s3_upload"] = {"success": False, "error": str(e)}
@@ -534,6 +543,7 @@ def test_presign_entry_flow(client: DrimeClient, workspace_id: int) -> dict:
         if file_id:
             client.delete_file_entries([file_id], delete_forever=True)
     except Exception as e:
+        logger.debug("Benchmark entry creation failed", exc_info=True)
         print_error(f"Entry creation failed: {e}")
         results["entry_creation"] = {"success": False, "error": str(e)}
 
@@ -549,6 +559,7 @@ def test_presign_entry_flow(client: DrimeClient, workspace_id: int) -> dict:
                 print_warning("Server returned HTML instead of JSON!")
                 print_debug(f"First 200 chars: {raw_response.text[:200]}", 1)
         except Exception as e2:
+            logger.debug("Benchmark response check failed", exc_info=True)
             print_error(f"Raw response check failed: {e2}")
 
     cleanup_file(temp_file)
@@ -582,6 +593,7 @@ def test_duplicate_replace(client: DrimeClient, workspace_id: int) -> dict:
         print(f"SUCCESS (id={file_id1})")
         results["step1_initial"] = {"success": True, "file_id": file_id1}
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print(f"FAILED: {e}")
         cleanup_file(temp_file)
         return {"step1_initial": {"success": False, "error": str(e)}}
@@ -607,6 +619,7 @@ def test_duplicate_replace(client: DrimeClient, workspace_id: int) -> dict:
         if file_id2:
             client.delete_file_entries([file_id2], delete_forever=True)
     except Exception as e:
+        logger.debug("Benchmark replacement failed", exc_info=True)
         print(f"FAILED: {e}")
         results["step2_replace"] = {"success": False, "error": str(e)}
 
@@ -660,6 +673,7 @@ def test_duplicate_in_subfolder(client: DrimeClient, workspace_id: int) -> dict:
             "parent_id": parent_id,
         }
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         print(f"FAILED: {e}")
         cleanup_file(temp_file1)
         return {"step1_create": {"success": False, "error": str(e)}}
@@ -684,6 +698,7 @@ def test_duplicate_in_subfolder(client: DrimeClient, workspace_id: int) -> dict:
         if file_id2:
             client.delete_file_entries([file_id2], delete_forever=True)
     except Exception as e:
+        logger.debug("Benchmark replacement failed", exc_info=True)
         print(f"FAILED: {e}")
         results["step2_replace"] = {"success": False, "error": str(e)}
 
@@ -716,6 +731,7 @@ def test_workspace_isolation(client: DrimeClient) -> dict:
         ws_list = workspaces.get("workspaces", [])
         print_info(f"Found {len(ws_list)} workspaces")
     except Exception as e:
+        logger.debug("Benchmark workspace lookup failed", exc_info=True)
         print_error(f"Could not get workspaces: {e}")
         cleanup_file(temp_file)
         return {"error": str(e)}
@@ -798,6 +814,7 @@ def main():
             print_error("Could not verify API connection")
             sys.exit(1)
     except Exception as e:
+        logger.debug("Benchmark initialization failed", exc_info=True)
         print_error(f"Failed to initialize client: {e}")
         sys.exit(1)
 
@@ -850,6 +867,7 @@ def main():
         print_warning("\nBenchmark interrupted by user")
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -314,6 +315,9 @@ def download(
                             try:
                                 future.result()
                             except Exception as e:
+                                logging.getLogger(__name__).debug(
+                                    "Download task failed", exc_info=True
+                                )
                                 out.error(f"Error downloading {identifier}: {e}")
                                 nonlocal_error_count[0] += 1
                     except KeyboardInterrupt:

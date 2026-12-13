@@ -405,6 +405,7 @@ def upload_file_task(
         }
 
     except Exception as e:
+        logger.debug("Benchmark upload failed", exc_info=True)
         elapsed = time.time() - start_time
         print_error(f"[Thread {thread_id}] Failed to upload {file_path.name}: {e}")
 
@@ -465,6 +466,7 @@ def parallel_upload(
             else:
                 print_warning(f"Folder creation returned: {result.get('status')}")
         except Exception as e:
+            logger.debug("Benchmark folder creation failed", exc_info=True)
             print_warning(f"Could not pre-create folder: {e}")
 
     results = []
@@ -497,6 +499,7 @@ def parallel_upload(
                 result = future.result()
                 results.append(result)
             except Exception as e:
+                logger.debug("Benchmark upload task failed", exc_info=True)
                 print_error(f"Exception getting result for {file_path.name}: {e}")
                 results.append(
                     {
@@ -554,6 +557,7 @@ def cleanup_remote_folder(
         print_warning("Folder not found for cleanup")
         return False
     except Exception as e:
+        logger.debug("Benchmark cleanup failed", exc_info=True)
         print_error(f"Cleanup failed: {e}")
         return False
 
@@ -851,6 +855,7 @@ def main():  # noqa: C901
             else:
                 print_warning("No entries found on server")
         except Exception as e:
+            logger.debug("Benchmark listing failed", exc_info=True)
             print_error(f"Failed to fetch entries from server: {e}")
 
         # =================================================================
@@ -963,6 +968,7 @@ def main():  # noqa: C901
             cleanup_remote_folder(client, remote_folder, workspace_id)
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

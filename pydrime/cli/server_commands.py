@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -273,6 +274,7 @@ def restic(
             no_verify_upload=no_verify_upload,
         )
     except Exception as e:
+        logging.getLogger(__name__).debug("Server failed", exc_info=True)
         out.error(f"Server error: {e}")
         if debug:
             import traceback
@@ -488,6 +490,7 @@ def s3(
             console.print("\n[yellow]Server stopped[/yellow]")
         ctx.exit(0)
     except Exception as e:
+        logging.getLogger(__name__).debug("Server failed", exc_info=True)
         out.error(f"Server error: {e}")
         if debug:
             import traceback
@@ -666,6 +669,9 @@ def webdav(
             max_file_size=max_file_size,
         )
     except Exception as e:
+        logging.getLogger(__name__).debug(
+            "Provider initialization failed", exc_info=True
+        )
         out.error(f"Failed to initialize Drime provider: {e}")
         ctx.exit(1)
         return  # Unreachable but satisfies type checker
@@ -727,6 +733,7 @@ def webdav(
             server_name=server_name,
         )
     except Exception as e:
+        logging.getLogger(__name__).debug("Server failed", exc_info=True)
         out.error(f"Server error: {e}")
         if verbose > 0:
             import traceback

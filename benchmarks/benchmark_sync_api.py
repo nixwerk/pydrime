@@ -265,6 +265,7 @@ def debug_folder_discovery(
         else:
             print_warning("Not found via find_folder_by_name(parent_id=0)")
     except Exception as e:
+        logger.debug("Benchmark lookup failed", exc_info=True)
         print_error(f"Exception: {e}")
 
     # Method 2: FileEntriesManager.find_folder_by_name without parent_id
@@ -284,6 +285,7 @@ def debug_folder_discovery(
         else:
             print_warning("Not found via find_folder_by_name(search_in_root=True)")
     except Exception as e:
+        logger.debug("Benchmark lookup failed", exc_info=True)
         print_error(f"Exception: {e}")
 
     # Method 3: Direct search API
@@ -314,6 +316,7 @@ def debug_folder_discovery(
         else:
             print_warning("Search returned no data")
     except Exception as e:
+        logger.debug("Benchmark lookup failed", exc_info=True)
         print_error(f"Exception: {e}")
 
     # Method 4: List root folder entries
@@ -349,6 +352,7 @@ def debug_folder_discovery(
                         2,
                     )
     except Exception as e:
+        logger.debug("Benchmark lookup failed", exc_info=True)
         print_error(f"Exception: {e}")
 
     if folder_id:
@@ -401,6 +405,7 @@ def debug_remote_scan(
             print_debug(f"... and {len(entries_with_paths) - 20} more", 2)
 
     except Exception as e:
+        logger.debug("Benchmark scan failed", exc_info=True)
         print_error(f"Exception in get_all_recursive: {e}")
         import traceback
 
@@ -425,6 +430,7 @@ def debug_remote_scan(
             print_debug(f"... and {len(remote_files) - 10} more", 2)
 
     except Exception as e:
+        logger.debug("Benchmark scan failed", exc_info=True)
         print_error(f"Exception in scan_remote: {e}")
         import traceback
 
@@ -464,6 +470,7 @@ def debug_local_scan(local_dir: Path) -> list:
             print_debug(f"... and {len(local_files) - 10} more", 2)
 
     except Exception as e:
+        logger.debug("Benchmark scan failed", exc_info=True)
         print_error(f"Exception in scan_local: {e}")
         import traceback
 
@@ -649,6 +656,7 @@ def run_sync_engine(
         return stats
 
     except Exception as e:
+        logger.debug("Benchmark sync failed", exc_info=True)
         print_error(f"Sync failed with exception: {e}")
         import traceback
 
@@ -686,6 +694,7 @@ def cleanup_remote_folder(
         print_warning("Folder not found for cleanup")
         return False
     except Exception as e:
+        logger.debug("Benchmark cleanup failed", exc_info=True)
         print_error(f"Cleanup failed: {e}")
         return False
 
@@ -768,6 +777,7 @@ def test_cloud_upload(
                         print_debug(f"Parent folder: {parent_info}", 1)
                         folder_id = entry.parent_id
                     except Exception as e:
+                        logger.debug("Benchmark lookup failed", exc_info=True)
                         print_error(f"Could not get parent info: {e}")
     else:
         # Debug remote scan
@@ -976,6 +986,7 @@ def main():
             cleanup_remote_folder(client, remote_folder, workspace_id)
         sys.exit(130)
     except Exception as e:
+        logger.debug("Benchmark failed", exc_info=True)
         print_error(f"Unexpected error: {e}")
         import traceback
 

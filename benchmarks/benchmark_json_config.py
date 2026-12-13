@@ -501,7 +501,7 @@ def main() -> None:
         for rf in remote_folders:
             cleanup_remote_folder(rf)
         sys.exit(130)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report unexpected benchmark failures
         print(f"\n\n[ERROR] Unexpected error: {e}")
         import traceback
 
