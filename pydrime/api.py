@@ -3738,14 +3738,10 @@ class DrimeClient(SharingMixin):
                 e for e in file_entries.entries if e.name.lower() == folder_name.lower()
             ]
 
-        if not matching_folders:
-            # Try the opposite case sensitivity if no match found
-            if case_sensitive:
-                matching_folders = [
-                    e
-                    for e in file_entries.entries
-                    if e.name.lower() == folder_name.lower()
-                ]
+        if not matching_folders and case_sensitive:
+            matching_folders = [
+                e for e in file_entries.entries if e.name.lower() == folder_name.lower()
+            ]
 
         if not matching_folders:
             raise DrimeNotFoundError(

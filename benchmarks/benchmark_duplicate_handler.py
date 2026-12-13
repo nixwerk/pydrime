@@ -39,6 +39,7 @@ logging.getLogger("pydrime").setLevel(logging.WARNING)
 
 from pydrime.api import DrimeClient
 from pydrime.duplicate_handler import DuplicateHandler
+from pydrime.exceptions import DrimeAPIError
 from pydrime.output import OutputFormatter
 
 logger = logging.getLogger(__name__)
@@ -182,8 +183,8 @@ def test_unicode_folder_duplicate_detection(
     if file_id1:
         try:
             client.delete_file_entries([file_id1], delete_forever=True)
-        except Exception:
-            pass
+        except DrimeAPIError as e:
+            print_warning(f"Could not delete uploaded file {file_id1}: {e}")
 
     cleanup_file(temp_file)
     cleanup_file(temp_file2)
@@ -261,8 +262,8 @@ def test_same_folder_real_duplicate(client: DrimeClient, workspace_id: int) -> d
     if file_id1:
         try:
             client.delete_file_entries([file_id1], delete_forever=True)
-        except Exception:
-            pass
+        except DrimeAPIError as e:
+            print_warning(f"Could not delete uploaded file {file_id1}: {e}")
 
     cleanup_file(temp_file)
     cleanup_file(temp_file2)
@@ -364,8 +365,8 @@ def test_multiple_files_same_name_different_folders(
     if file_id1:
         try:
             client.delete_file_entries([file_id1], delete_forever=True)
-        except Exception:
-            pass
+        except DrimeAPIError as e:
+            print_warning(f"Could not delete uploaded file {file_id1}: {e}")
 
     cleanup_file(temp_file1)
     cleanup_file(temp_file2)
@@ -464,8 +465,8 @@ def test_nfc_nfd_folder_handling(client: DrimeClient, workspace_id: int) -> dict
     if file_id1:
         try:
             client.delete_file_entries([file_id1], delete_forever=True)
-        except Exception:
-            pass
+        except DrimeAPIError as e:
+            print_warning(f"Could not delete uploaded file {file_id1}: {e}")
 
     cleanup_file(temp_file1)
     cleanup_file(temp_file2)
@@ -563,8 +564,8 @@ def test_duplicate_rel_paths_mapping(client: DrimeClient, workspace_id: int) -> 
     if file_id1:
         try:
             client.delete_file_entries([file_id1], delete_forever=True)
-        except Exception:
-            pass
+        except DrimeAPIError as e:
+            print_warning(f"Could not delete uploaded file {file_id1}: {e}")
 
     cleanup_file(temp_file1)
     cleanup_file(temp_dup)
