@@ -51,6 +51,10 @@ Upload a File
        workspace_id=123
    )
 
+``calculate_sha256=True`` on ``DrimeClient.upload_file()`` computes a local digest and
+sends it as client-declared ``fileHash`` metadata. This is not a server verification
+result.
+
 Upload with Progress Callback
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -231,6 +235,11 @@ matching ``serverHash`` is ``VERIFIED``. Mismatches are results, not HTTP except
 transport, authentication, and policy failures continue to raise the existing client
 exceptions.
 
+
+``IntegrityService.verify_file(entry_id, path)`` streams and hashes the local file once,
+then verifies that digest against the exact entry ID through ``verify_entry``. Local file
+errors remain local I/O errors, and API errors continue to propagate unchanged.
+
 ``FileEntry.hash`` is Drime's opaque provider identifier used for downloads. In
 contrast, ``FileEntry.file_hash`` is declared SHA-256 metadata whose provenance may be
 client supplied. Its presence alone does not establish that Drime independently
@@ -248,6 +257,45 @@ users. It is not the exact-entry server-side ``verify-integrity`` content check.
 
 .. autoclass:: pydrime.integrity.IntegrityStatus
    :members:
+
+Verified Upload
+~~~~~~~~~~~~~~~
+
+``VerifiedUploadService`` computes one local SHA-256, uploads without a client-declared
+``fileHash``, extracts the exact returned ``fileEntry.id``, and verifies that entry. It
+returns ``VERIFIED``, ``MISMATCH``, or ``UNVERIFIED`` as a semantic result. It never
+looks up a replacement entry by path or name, and it does not delete or retry the remote
+upload.
+
+If the verification API request fails after upload, ``PostUploadVerificationError``
+retains the entry ID, local digest, upload response, and chained cause. The remote object
+is left in place for caller-directed reconciliation.
+
+.. code-block:: python
+
+   from pathlib import Path
+   from pydrime import DrimeClient, IntegrityStatus, VerifiedUploadService
+
+   client = DrimeClient(api_key="...")
+   result = VerifiedUploadService(client).upload_file(
+       Path("report.pdf"),
+       parent_id=0,
+       relative_path="report.pdf",
+       workspace_id=0,
+   )
+   if result.verification.status is IntegrityStatus.VERIFIED:
+       print(result.entry_id, result.local_sha256)
+
+.. autoclass:: pydrime.verified_upload.VerifiedUploadService
+   :members:
+
+.. autoclass:: pydrime.verified_upload.VerifiedUploadResult
+   :members:
+
+.. autoclass:: pydrime.exceptions.PostUploadVerificationError
+   :no-index:
+   :members:
+
 
 Additional file and folder methods include ``move_file_entries``,
 ``duplicate_file_entries``, ``restore_file_entries``, ``extract_archive``,

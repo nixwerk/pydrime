@@ -17,7 +17,8 @@ from ..api import DrimeClient
 from ..auth import require_api_key
 from ..config import config
 from ..duplicate_handler import DuplicateHandler
-from ..exceptions import DrimeAPIError
+from ..exceptions import DrimeAPIError, PostUploadVerificationError
+from ..integrity import IntegrityStatus
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from ..upload_preview import display_upload_preview
@@ -28,6 +29,7 @@ from ..utils import (
     _validate_multipart_options,
 )
 from ..validation import validate_cloud_files, validate_single_file
+from ..verified_upload import VerifiedUploadService
 from ..workspace_utils import format_workspace_display, get_folder_display_name
 from .adapters import _DrimeClientAdapter, create_entries_manager_factory
 from .api_command_helpers import resolve_workspace_id
@@ -102,7 +104,12 @@ from .helpers import scan_directory
     "--sha256",
     "calculate_sha256",
     is_flag=True,
-    help="Calculate and preserve a SHA-256 content hash during upload",
+    help="Declare a local SHA-256 as upload metadata (not verified)",
+)
+@click.option(
+    "--verify-integrity",
+    is_flag=True,
+    help="Verify the exact uploaded Drime entry against its local SHA-256 digest",
 )
 @click.pass_context
 def upload(
@@ -120,6 +127,7 @@ def upload(
     start_delay: float,
     validate: bool,
     calculate_sha256: bool,
+    verify_integrity: bool,
 ) -> None:
     """Upload a file or directory to Drime Cloud.
 
@@ -147,6 +155,13 @@ def upload(
 
     out: OutputFormatter = ctx.obj["out"]
     source_path = Path(path)
+
+    if calculate_sha256 and verify_integrity:
+        out.error("--sha256 and --verify-integrity cannot be used together")
+        ctx.exit(1)
+    if verify_integrity and not source_path.is_file():
+        out.error("--verify-integrity currently requires a single file")
+        ctx.exit(1)
 
     # Validate and convert MB to bytes
     try:
@@ -225,6 +240,7 @@ def upload(
             out=out,
             validate=validate,
             calculate_sha256=calculate_sha256,
+            verify_integrity=verify_integrity,
         )
         return
 
@@ -487,6 +503,7 @@ def _upload_single_file(
     out: OutputFormatter,
     validate: bool = False,
     calculate_sha256: bool = False,
+    verify_integrity: bool = False,
 ) -> None:
     """Handle single file upload (not using sync engine).
 
@@ -587,6 +604,131 @@ def _upload_single_file(
                 file_size = file_path.stat().st_size
                 size_str = out.format_size(file_size)
                 out.progress_message(f"Uploading {upload_path} ({size_str})")
+
+            if verify_integrity:
+                try:
+                    verified_upload = VerifiedUploadService(client).upload_file(
+                        file_path,
+                        parent_id=current_folder_id,
+                        relative_path=upload_path,
+                        workspace_id=workspace,
+                        progress_callback=progress_callback_fn,
+                        chunk_size=chunk_size_bytes,
+                        use_multipart_threshold=multipart_threshold_bytes,
+                    )
+                except PostUploadVerificationError as error:
+                    if progress_display:
+                        progress_display.stop()
+                        progress_display = None
+                    error_data = {
+                        "entry_id": error.entry_id,
+                        "local_sha256": error.local_sha256,
+                        "verification_status": "error",
+                        "server_sha256": None,
+                        "reason": str(error.cause),
+                        "upload_succeeded": True,
+                    }
+                    if out.json_output:
+                        out.output_json(
+                            error_data,
+                            ok=False,
+                            error={
+                                "code": "integrity_verification_error",
+                                "message": "Upload succeeded, but integrity "
+                                "verification failed.",
+                                "details": {
+                                    "entry_id": error.entry_id,
+                                    "local_sha256": error.local_sha256,
+                                },
+                            },
+                        )
+                    else:
+                        out.error(
+                            "Upload succeeded, but integrity verification failed."
+                        )
+                        out.info(f"Entry ID: {error.entry_id}")
+                        out.info(f"Local SHA-256: {error.local_sha256}")
+                        out.info(f"Reason: {error.cause}")
+                    ctx.exit(1)
+
+                verification = verified_upload.verification
+                if progress_display:
+                    progress_display.stop()
+                    progress_display = None
+                validation_result = (
+                    validate_single_file(
+                        client=client,
+                        out=out,
+                        local_path=file_path,
+                        remote_path=upload_path,
+                        workspace_id=workspace,
+                    )
+                    if validate
+                    else None
+                )
+                validation_failed = bool(
+                    validation_result and validation_result.get("has_issues", False)
+                )
+                verified = verification.status is IntegrityStatus.VERIFIED
+                result_data: dict[str, Any] = {
+                    "entry_id": verified_upload.entry_id,
+                    "local_sha256": verified_upload.local_sha256,
+                    "verification_status": verification.status.value,
+                    "server_sha256": verification.server_sha256,
+                    "reason": verification.reason,
+                    "upload_succeeded": True,
+                }
+                if validation_result is not None:
+                    result_data["validation"] = validation_result
+
+                error = None
+                if not verified:
+                    message = (
+                        "Integrity mismatch"
+                        if verification.status is IntegrityStatus.MISMATCH
+                        else "Integrity could not be verified"
+                    )
+                    error = {
+                        "code": f"integrity_{verification.status.value}",
+                        "message": message,
+                        "details": {
+                            "entry_id": verified_upload.entry_id,
+                            "local_sha256": verified_upload.local_sha256,
+                        },
+                    }
+                elif validation_failed:
+                    error = {
+                        "code": "validation_failed",
+                        "message": "Uploaded file did not pass validation.",
+                        "details": validation_result,
+                    }
+
+                ok = verified and not validation_failed
+                if out.json_output:
+                    out.output_json(result_data, ok=ok, error=error)
+                elif not verified:
+                    out.error(f"Upload succeeded, but {message.lower()}.")
+                    out.info(f"Entry ID: {verified_upload.entry_id}")
+                    out.info(f"Local SHA-256: {verified_upload.local_sha256}")
+                    out.info(
+                        "Server SHA-256: "
+                        f"{verification.server_sha256 or 'unavailable'}"
+                    )
+                    out.info(f"Reason: {verification.reason or 'unavailable'}")
+                elif validation_failed:
+                    out.error(
+                        "Upload integrity was verified, but upload validation failed. "
+                        f"Entry ID: {verified_upload.entry_id}"
+                    )
+                else:
+                    out.success("Upload integrity verified")
+                    out.info(f"Entry ID: {verified_upload.entry_id}")
+                    out.info(f"Local SHA-256: {verified_upload.local_sha256}")
+                    out.info(f"Server SHA-256: {verification.server_sha256}")
+
+                if not ok:
+                    ctx.exit(1)
+                return
 
             result = client.upload_file(
                 file_path,

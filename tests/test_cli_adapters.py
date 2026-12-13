@@ -45,11 +45,23 @@ class TestDrimeClientAdapter:
             workspace_id=5,  # Should convert to workspace_id
             chunk_size=1024,
             use_multipart_threshold=2048,
-            calculate_sha256=True,
+            calculate_sha256=False,
             progress_callback=None,
         )
 
         assert result == {"fileEntry": {"id": 123}}
+
+    def test_upload_file_can_explicitly_declare_sha256(self, tmp_path):
+        from pydrime.cli.adapters import _DrimeClientAdapter
+
+        mock_client = MagicMock(spec=DrimeClient)
+        adapter = _DrimeClientAdapter(mock_client, calculate_sha256=True)
+        test_file = tmp_path / "test.txt"
+        test_file.write_text("test")
+
+        adapter.upload_file(file_path=test_file, relative_path="test.txt")
+
+        assert mock_client.upload_file.call_args.kwargs["calculate_sha256"] is True
 
     def test_upload_file_with_progress_callback(self, tmp_path):
         """Test upload_file forwards progress_callback."""

@@ -455,3 +455,20 @@ def test_rm_empty_trash_and_noninteractive_safety(runner, api_client):
     api_client.delete_file_entries.assert_called_once_with(
         [], delete_forever=True, workspace_id=9, empty_trash=True
     )
+
+
+def test_verify_integrity_reports_local_file_error(
+    runner, api_client, tmp_path, monkeypatch
+):
+    local_file = tmp_path / "content.bin"
+    local_file.write_bytes(b"content")
+    error = OSError("read failed")
+    monkeypatch.setattr("pydrime.integrity.sha256_file", Mock(side_effect=error))
+
+    result = runner.invoke(
+        main, ["--json", "file", "verify-integrity", "10", "--file", str(local_file)]
+    )
+
+    assert result.exit_code == 1
+    assert "read failed" in result.output
+    api_client.verify_file_integrity.assert_not_called()

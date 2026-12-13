@@ -100,11 +100,32 @@ Upload a file or directory to Drime Cloud.
 * ``--simple-progress`` - Use simple text progress display (CI/CD friendly)
 * ``--no-progress`` - Disable progress display
 * ``--dry-run`` - Show what would be uploaded without actually uploading
+* ``--validate`` - Check uploaded response metadata such as size and users
+* ``--sha256`` - Declare local SHA-256 metadata, without verifying stored bytes
+* ``--verify-integrity`` - Verify a single uploaded file against the exact
+  Drime entry
 * ``-k, --api-key TEXT`` - Drime Cloud API key
 
 **Description:**
 
 Uploads files to Drime Cloud with real-time progress tracking, automatic selection between simple and multipart upload based on file size, and flexible duplicate handling. Supports parallel uploads for faster transfers.
+
+**Integrity-Verified Single-File Upload:**
+
+Use ``--verify-integrity`` to hash a local file once, upload it without a declared
+``fileHash``, and verify the exact entry ID returned by Drime. This mode accepts only a
+single file. It can be combined with ``--validate``, which continues to check upload
+response metadata. It cannot be combined with ``--sha256``, which only declares a
+client-provided digest and does not prove that Drime stored those bytes.
+
+The command exits 0 only when exact-entry verification succeeds and, when requested,
+validation passes. Mismatch, unverified results, malformed upload responses, and
+post-upload verification API failures exit 1. A post-upload API failure means the upload
+itself succeeded. For mismatch, unverified results, and post-upload API failures, human
+output and JSON data include the returned entry ID and local SHA-256 when available so the
+remote entry can be reconciled. JSON keeps the ``pydrime.cli.v1`` envelope and reports
+``upload_succeeded: true`` for semantic verification failures and post-upload API errors.
+The command does not automatically delete or retry an uploaded object.
 
 **Upload Destination Information:**
 

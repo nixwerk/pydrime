@@ -1,5 +1,7 @@
 """Unit tests for the Drime CLI commands."""
 
+from __future__ import annotations
+
 import json
 from pathlib import Path
 from typing import Any
@@ -12,10 +14,14 @@ from pydrime.cli import main
 from pydrime.config import Config, config
 from pydrime.exceptions import (
     DrimeAPIError,
+    DrimeInvalidResponseError,
     DrimeNotFoundError,
     DrimePermissionError,
+    PostUploadVerificationError,
 )
+from pydrime.integrity import IntegrityStatus, IntegrityVerification
 from pydrime.policy import ExecutionPolicy
+from pydrime.verified_upload import VerifiedUploadResult
 
 
 def _unlocked_workspace_policy() -> ExecutionPolicy:
@@ -6220,3 +6226,347 @@ def test_upload_json_partial_result_is_single_document(
     assert payload["ok"] is False
     assert payload["data"] == {"success": 1, "failed": 1, "skipped": 0}
     assert payload["error"]["code"] == "upload_failed"
+
+
+def _verified_upload_result(
+    status: IntegrityStatus,
+    server_sha256: str | None,
+    reason: str | None = None,
+) -> VerifiedUploadResult:
+    local_sha256 = "a" * 64
+    return VerifiedUploadResult(
+        entry_id=123,
+        local_sha256=local_sha256,
+        upload_response={"fileEntry": {"id": 123}},
+        verification=IntegrityVerification(
+            entry_id=123,
+            expected_sha256=local_sha256,
+            server_sha256=server_sha256,
+            status=status,
+            reason=reason,
+        ),
+    )
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_json_reports_exact_entry_result(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        service_class.return_value.upload_file.return_value = _verified_upload_result(
+            IntegrityStatus.VERIFIED, "a" * 64
+        )
+        result = runner.invoke(
+            main,
+            [
+                "--json",
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--on-duplicate",
+                "skip",
+            ],
+        )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["schema"] == "pydrime.cli.v1"
+    assert payload["ok"] is True
+    assert payload["command"] == "upload"
+    assert payload["data"] == {
+        "entry_id": 123,
+        "local_sha256": "a" * 64,
+        "verification_status": "verified",
+        "server_sha256": "a" * 64,
+        "reason": None,
+        "upload_succeeded": True,
+    }
+    service_class.assert_called_once_with(client)
+    assert service_class.return_value.upload_file.call_args.kwargs["relative_path"] == (
+        "document.txt"
+    )
+    client.upload_file.assert_not_called()
+    client.delete_file_entries.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("status", "server_sha256", "reason", "error_code"),
+    [
+        (IntegrityStatus.MISMATCH, "b" * 64, None, "integrity_mismatch"),
+        (
+            IntegrityStatus.UNVERIFIED,
+            None,
+            "missing serverHash",
+            "integrity_unverified",
+        ),
+    ],
+)
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_json_returns_nonzero_semantic_failures(
+    mock_cli_config,
+    mock_auth_config,
+    mock_client_class,
+    runner,
+    tmp_path,
+    status,
+    server_sha256,
+    reason,
+    error_code,
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        service_class.return_value.upload_file.return_value = _verified_upload_result(
+            status, server_sha256, reason
+        )
+        result = runner.invoke(
+            main,
+            [
+                "--json",
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--on-duplicate",
+                "skip",
+            ],
+        )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["data"]["verification_status"] == status.value
+    assert payload["data"]["upload_succeeded"] is True
+    assert payload["error"]["code"] == error_code
+    client.delete_file_entries.assert_not_called()
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_json_preserves_post_upload_recovery_data(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+    error = PostUploadVerificationError(
+        entry_id=456,
+        local_sha256="c" * 64,
+        upload_response={"fileEntry": {"id": 456}},
+        cause=DrimeAPIError("verification timed out"),
+    )
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        service_class.return_value.upload_file.side_effect = error
+        result = runner.invoke(
+            main,
+            [
+                "--json",
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--on-duplicate",
+                "skip",
+            ],
+        )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["schema"] == "pydrime.cli.v1"
+    assert payload["ok"] is False
+    assert payload["data"] == {
+        "entry_id": 456,
+        "local_sha256": "c" * 64,
+        "verification_status": "error",
+        "server_sha256": None,
+        "reason": "verification timed out",
+        "upload_succeeded": True,
+    }
+    assert payload["error"]["code"] == "integrity_verification_error"
+    client.delete_file_entries.assert_not_called()
+
+
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_rejects_conflicting_sha256_flags(
+    mock_cli_config, mock_auth_config, runner, tmp_path
+):
+    mock_cli_config.is_configured.return_value = True
+    mock_cli_config.get_default_workspace.return_value = 0
+    mock_cli_config.get_current_folder.return_value = None
+    mock_auth_config.is_configured.return_value = True
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        result = runner.invoke(
+            main,
+            ["--json", "upload", str(source), "--sha256", "--verify-integrity"],
+        )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["schema"] == "pydrime.cli.v1"
+    assert payload["ok"] is False
+    assert "cannot be used together" in payload["error"]["message"]
+    service_class.assert_not_called()
+
+
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_rejects_directory(
+    mock_cli_config, mock_auth_config, runner, tmp_path
+):
+    mock_cli_config.is_configured.return_value = True
+    mock_cli_config.get_default_workspace.return_value = 0
+    mock_cli_config.get_current_folder.return_value = None
+    mock_auth_config.is_configured.return_value = True
+    source = tmp_path / "collection"
+    source.mkdir()
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        result = runner.invoke(
+            main, ["--json", "upload", str(source), "--verify-integrity"]
+        )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert "requires a single file" in payload["error"]["message"]
+    service_class.assert_not_called()
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_human_failure_shows_recovery_identifiers(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+    local_sha256 = "0123456789abcdef" * 4
+    error = PostUploadVerificationError(
+        entry_id=789,
+        local_sha256=local_sha256,
+        upload_response={"fileEntry": {"id": 789}},
+        cause=DrimeAPIError("verification timed out"),
+    )
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        service_class.return_value.upload_file.side_effect = error
+        result = runner.invoke(
+            main,
+            [
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--on-duplicate",
+                "skip",
+                "--no-progress",
+            ],
+        )
+
+    assert result.exit_code == 1
+    assert "Upload succeeded" in result.output
+    assert "Entry ID: 789" in result.output
+    assert f"Local SHA-256: {local_sha256}" in result.output
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_preserves_validate_option(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    with (
+        patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class,
+        patch(
+            "pydrime.cli.upload_command.validate_single_file",
+            return_value={"has_issues": False},
+        ) as validate_file,
+    ):
+        service_class.return_value.upload_file.return_value = _verified_upload_result(
+            IntegrityStatus.VERIFIED, "a" * 64
+        )
+        result = runner.invoke(
+            main,
+            [
+                "--json",
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--validate",
+                "--on-duplicate",
+                "skip",
+            ],
+        )
+
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert payload["data"]["verification_status"] == "verified"
+    assert payload["data"]["validation"] == {"has_issues": False}
+    validate_file.assert_called_once()
+
+
+@patch("pydrime.cli.upload_command.DrimeClient")
+@patch("pydrime.auth.config")
+@patch("pydrime.cli.upload_command.config")
+def test_upload_verified_malformed_upload_response_fails(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
+):
+    _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
+    client = mock_client_class.return_value
+    client.validate_uploads.return_value = {"duplicates": []}
+    source = tmp_path / "document.txt"
+    source.write_text("content")
+
+    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+        service_class.return_value.upload_file.side_effect = DrimeInvalidResponseError(
+            "Upload response does not contain a fileEntry object"
+        )
+        result = runner.invoke(
+            main,
+            [
+                "--json",
+                "upload",
+                str(source),
+                "--verify-integrity",
+                "--on-duplicate",
+                "skip",
+            ],
+        )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["schema"] == "pydrime.cli.v1"
+    assert payload["ok"] is False
+    assert payload["data"] is None
+    assert payload["error"]["message"] == (
+        "Upload response does not contain a fileEntry object"
+    )
+    client.delete_file_entries.assert_not_called()

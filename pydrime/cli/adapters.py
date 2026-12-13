@@ -182,7 +182,8 @@ class _DrimeClientAdapter:
         self,
         client: DrimeClient,
         workspace_id: int | None = None,
-        calculate_sha256: bool = True,
+        # Sync uploads avoid provenance-ambiguous, client-declared file hashes.
+        calculate_sha256: bool = False,
     ) -> None:
         self._client = client
         self._policy = config.execution_policy

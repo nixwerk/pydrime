@@ -14,8 +14,10 @@ from .exceptions import (
     DrimePermissionError,
     DrimeRateLimitError,
     DrimeUploadError,
+    PostUploadVerificationError,
 )
 from .file_entries_manager import FileEntriesManager
+from .verified_upload import VerifiedUploadResult, VerifiedUploadService
 from .utils import (
     RemoteFileVerificationResult,
     calculate_drime_hash,
@@ -42,7 +44,10 @@ __all__ = [
     "IntegrityService",
     "IntegrityStatus",
     "IntegrityVerification",
+    "PostUploadVerificationError",
     "RemoteFileVerificationResult",
+    "VerifiedUploadResult",
+    "VerifiedUploadService",
     "calculate_drime_hash",
     "decode_drime_hash",
     "format_size",

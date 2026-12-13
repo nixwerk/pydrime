@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import UserDict
 from dataclasses import FrozenInstanceError
 from unittest.mock import Mock
@@ -14,6 +15,7 @@ from pydrime import (
     IntegrityVerification,
 )
 from pydrime.exceptions import DrimeAPIError
+from pydrime.hashing import sha256_file
 from pydrime.integrity import parse_integrity_response
 
 EXPECTED = "a" * 64
@@ -151,6 +153,38 @@ def test_integrity_service_calls_raw_client_once_and_parses_response() -> None:
 
     client.verify_file_integrity.assert_called_once_with(41, EXPECTED)
     assert result.status is IntegrityStatus.VERIFIED
+
+
+def test_integrity_service_verifies_file_once(tmp_path, monkeypatch):
+    content = b"verified local content"
+    expected = hashlib.sha256(content).hexdigest()
+    path = tmp_path / "content.bin"
+    path.write_bytes(content)
+    client = Mock()
+    client.verify_file_integrity.return_value = {
+        "verified": True,
+        "serverHash": expected,
+    }
+    hash_file = Mock(wraps=sha256_file)
+    monkeypatch.setattr("pydrime.integrity.sha256_file", hash_file)
+
+    result = IntegrityService(client).verify_file(41, path)
+
+    hash_file.assert_called_once_with(path)
+    client.verify_file_integrity.assert_called_once_with(41, expected)
+    assert result.status is IntegrityStatus.VERIFIED
+
+
+def test_integrity_service_propagates_local_file_errors(tmp_path, monkeypatch):
+    client = Mock()
+    error = OSError("read failed")
+    monkeypatch.setattr("pydrime.integrity.sha256_file", Mock(side_effect=error))
+
+    with pytest.raises(OSError) as raised:
+        IntegrityService(client).verify_file(41, tmp_path / "content.bin")
+
+    assert raised.value is error
+    client.verify_file_integrity.assert_not_called()
 
 
 def test_integrity_service_returns_mismatch_and_unverified_results() -> None:

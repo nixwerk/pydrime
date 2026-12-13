@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 
 from .api import DrimeClient, _validate_sha256
+from .hashing import sha256_file
 
 
 class IntegrityStatus(str, Enum):
@@ -205,3 +207,29 @@ class IntegrityService:
             expected_sha256=expected_sha256,
             response=response,
         )
+
+    def verify_file(self, entry_id: int, path: Path) -> IntegrityVerification:
+        """Verify one exact entry against the SHA-256 of a local file.
+
+        Parameters
+        ----------
+        entry_id : int
+            Drime file-entry identifier.
+        path : Path
+            Local file whose bytes are the expected content.
+
+        Returns
+        -------
+        IntegrityVerification
+            Semantic interpretation of the raw integrity response.
+
+        Raises
+        ------
+        OSError
+            If the local file cannot be opened or read.
+        ValueError
+            If the calculated digest is invalid.
+        DrimeAPIError
+            Propagated unchanged when the raw client request fails.
+        """
+        return self.verify_entry(entry_id, sha256_file(path))

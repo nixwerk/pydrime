@@ -1,6 +1,5 @@
 """CLI commands for Drime file-entry and folder API operations."""
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -9,19 +8,11 @@ import click
 
 from ..config import config
 from ..exceptions import DrimeAPIError
+from ..hashing import sha256_file
 from ..integrity import IntegrityService, IntegrityStatus
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from .api_command_helpers import prompt_secret, require_api_client, resolve_workspace_id
-
-
-def sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
-    """Compute a file's SHA-256 digest without loading the entire file."""
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(chunk_size):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _render_result(out: OutputFormatter, result: Any) -> None:
@@ -236,9 +227,13 @@ def verify_integrity(
     if (file_path is None) == (sha256 is None):
         _handle_error(ctx, out, ValueError("Provide exactly one of --file or --sha256"))
     try:
-        expected_hash = sha256_file(file_path) if file_path is not None else sha256
         client = require_api_client(ctx, out)
-        result = IntegrityService(client).verify_entry(entry_id, expected_hash or "")
+        service = IntegrityService(client)
+        result = (
+            service.verify_file(entry_id, file_path)
+            if file_path is not None
+            else service.verify_entry(entry_id, sha256 or "")
+        )
         payload = {
             "entry_id": result.entry_id,
             "status": result.status.value,

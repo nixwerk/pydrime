@@ -1,8 +1,11 @@
 """Regression tests for rooted-profile containment and navigation."""
 
+import hashlib
 import re
+from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from click.testing import CliRunner
 
@@ -10,10 +13,11 @@ from pydrime.api import DrimeClient
 from pydrime.cli.info_commands import pwd
 from pydrime.cli.utility_commands import cd
 from pydrime.config import config
-from pydrime.exceptions import DrimePolicyError
+from pydrime.exceptions import DrimePolicyError, PostUploadVerificationError
 from pydrime.file_entries_manager import FileEntriesManager
 from pydrime.output import OutputFormatter
 from pydrime.policy import ExecutionPolicy
+from pydrime.verified_upload import VerifiedUploadService
 
 
 @pytest.fixture
@@ -76,6 +80,11 @@ def _entry_lookup(parents: dict[int, int | None], hashes: dict[str, int] | None 
         raise AssertionError(f"Unexpected policy lookup: {method} {endpoint}")
 
     return request
+
+
+def _json_response(payload: dict[str, object]) -> httpx.Response:
+    request = httpx.Request("GET", "https://api.example.test")
+    return httpx.Response(200, json=payload, request=request)
 
 
 def test_file_entries_manager_uses_profile_root(
@@ -377,3 +386,56 @@ def test_pwd_reports_rooted_folder_as_slash(
 
     assert result.exit_code == 0
     assert "/ (ID: 10)" in result.output
+
+
+def test_verified_upload_service_obeys_rooted_entry_policy(
+    rooted_policy: ExecutionPolicy, tmp_path: Path
+) -> None:
+    content = b"rooted file"
+    expected = hashlib.sha256(content).hexdigest()
+    file_path = tmp_path / "rooted.bin"
+    file_path.write_bytes(content)
+    client = DrimeClient(api_key="test-token")
+    client.upload_file = Mock(return_value={"fileEntry": {"id": 30}})
+    transport = Mock()
+    transport.request.side_effect = [
+        _json_response({"fileEntry": {"id": 30, "parent_id": 20}}),
+        _json_response({"fileEntry": {"id": 20, "parent_id": 10}}),
+        _json_response({"verified": True, "serverHash": expected}),
+    ]
+    client._get_client = Mock(return_value=transport)
+
+    result = VerifiedUploadService(client).upload_file(file_path, workspace_id=9)
+
+    assert result.entry_id == 30
+    assert result.verification.status.value == "verified"
+    assert (
+        transport.request.call_args_list[-1]
+        .args[1]
+        .endswith("/file-entries/30/verify-integrity")
+    )
+    assert transport.request.call_args_list[-1].kwargs["json"] == {
+        "sha256": expected,
+        "workspaceId": 9,
+    }
+
+
+def test_verified_upload_service_rejects_entry_outside_root(
+    rooted_policy: ExecutionPolicy, tmp_path: Path
+) -> None:
+    file_path = tmp_path / "outside.bin"
+    file_path.write_bytes(b"outside")
+    client = DrimeClient(api_key="test-token")
+    client.upload_file = Mock(return_value={"fileEntry": {"id": 99}})
+    transport = Mock()
+    transport.request.return_value = _json_response(
+        {"fileEntry": {"id": 99, "parent_id": 0}}
+    )
+    client._get_client = Mock(return_value=transport)
+
+    with pytest.raises(PostUploadVerificationError) as raised:
+        VerifiedUploadService(client).upload_file(file_path, workspace_id=9)
+
+    assert isinstance(raised.value.cause, DrimePolicyError)
+    assert transport.request.call_count == 1
+    assert transport.request.call_args.args[1].endswith("/file-entries/99/model")

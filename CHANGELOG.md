@@ -29,6 +29,11 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- Add `pydrime upload --verify-integrity` and reusable verified-upload services. The
+  operation hashes once, uploads without declaring `fileHash`, and verifies the exact
+  returned entry ID. Mismatch and unverified outcomes remain distinct from upload
+  errors.
+- Add `IntegrityService.verify_file()` as a shared local-file verification operation.
 - Add Drime user, workspace, notification, file, folder, metadata, move, duplicate,
   restore, archive extraction, tag, backup-history, conversion, and integrity operations
   to the API and CLI.
@@ -42,12 +47,17 @@ All notable changes to this project will be documented in this file.
 - Stop advertising arbitrary Drime `file_hash` metadata as a guaranteed syncengine
   content hash because its provenance cannot be established. Sync comparison can fall
   back to size/mtime.
+- Stop normal PyDrime sync uploads from implicitly declaring a client-computed SHA-256;
+  explicit `pydrime upload --sha256` remains available as declared metadata only.
 
 ### Documentation
 
 - Distinguish Drime's opaque `hash`, declared `file_hash` upload metadata,
   workspace-wide hash lookup, upload-response checks, and exact-entry server-side
   integrity verification.
+- Document verified uploads, exact-entry semantics, current native rclone Drime
+  limitations, byte-download verification guidance, large-object timeouts, and the
+  provider contract needed before remote hash materialization can be trusted.
 - Defer VaultConfig adoption and credential migration to a separate follow-up. This
   release retains the existing vault configuration behavior.
 

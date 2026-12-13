@@ -32,6 +32,7 @@ from .exceptions import (
     DrimeUploadError,
     DrimeValidationError,
 )
+from .hashing import sha256_file, validate_sha256
 from .logging import log_api_request
 from .policy import Action, ExecutionPolicy, get_root_folder_id
 from .sharing import Permission as Permission
@@ -342,15 +343,9 @@ def _normalize_duplicate_names(value: object) -> list[str]:
     return names
 
 
-_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
-
-
 def _validate_sha256(digest: str) -> None:
-    """Validate a hexadecimal SHA-256 digest."""
-    if not _SHA256_RE.fullmatch(digest):
-        raise ValueError(
-            "SHA-256 digest must contain exactly 64 hexadecimal characters"
-        )
+    """Validate a hexadecimal SHA-256 digest for API compatibility."""
+    validate_sha256(digest)
 
 
 def _resolve_upload_metadata(
@@ -390,16 +385,12 @@ def _calculate_file_sha256(file_path: Path) -> str:
 
     This digest alone does not establish that Drime verified the stored bytes.
     """
-    digest = hashlib.sha256()
     try:
-        with file_path.open("rb") as file_obj:
-            for chunk in iter(lambda: file_obj.read(1024 * 1024), b""):
-                digest.update(chunk)
+        return sha256_file(file_path)
     except OSError as error:
         raise DrimeUploadError(
             f"Could not calculate SHA-256 for {file_path}: {error}"
         ) from error
-    return digest.hexdigest()
 
 
 class DrimeClient(SharingMixin):

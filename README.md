@@ -469,19 +469,80 @@ the trash.
 
 Integrity values have different meanings:
 
-| Value or operation              | Meaning                                                                                              |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `FileEntry.hash`                | Opaque Drime provider identifier used for downloads, not a content digest.                           |
-| `FileEntry.file_hash`           | Declared SHA-256 metadata. It may be client supplied and does not prove server verification.         |
-| `pydrime file hash-check`       | Workspace-wide lookup for matching declared hash metadata, not proof about a specific entry's bytes. |
-| `pydrime file verify-integrity` | Exact-entry server check against the expected SHA-256.                                               |
-| Upload `verify_upload`          | Checks upload-response completeness/metadata (currently size and users), not stored-byte integrity.  |
+| Value or operation                  | Meaning                                                                                              |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `FileEntry.hash`                    | Opaque Drime provider identifier used for downloads, not a content digest.                           |
+| `FileEntry.file_hash`               | Declared SHA-256 metadata. It may be client supplied and does not prove server verification.         |
+| `pydrime file hash-check`           | Workspace-wide lookup for matching declared hash metadata, not proof about a specific entry's bytes. |
+| `pydrime file verify-integrity`     | Exact-entry server check against the expected SHA-256.                                               |
+| `pydrime upload --verify-integrity` | Uploads without declared `fileHash`, then verifies the exact returned entry.                         |
+| Upload `verify_upload`              | Checks upload-response completeness/metadata (currently size and users), not stored-byte integrity.  |
 
 `verify-integrity` exits 0 for `VERIFIED` and 1 for both `MISMATCH` and `UNVERIFIED`.
 The sync adapter maps the opaque `hash` to syncengine's `download_id`, but does not
 advertise `file_hash` as a content-hash capability because provenance cannot be
 guaranteed for arbitrary entries. Default sync comparison therefore falls back to
 size/mtime where needed.
+
+Ordinary `pydrime sync` also skips generating `file_hash` metadata by default. The
+explicit `pydrime upload --sha256` option remains available for clients that need to
+declare a local digest, but that declaration is not proof of the bytes Drime stored.
+
+### Verified Upload and rclone Integrity
+
+Use `--verify-integrity` to hash a single local file once, upload without predeclared
+`fileHash` metadata, and verify the exact entry ID returned by Drime:
+
+```bash
+pydrime upload ./report.pdf --verify-integrity
+```
+
+This mode exits 0 only when verification succeeds and, when requested, `--validate` also
+passes. Mismatch, unverified results, malformed upload responses, and post-upload
+verification API failures exit 1. It can be combined with `--validate` but not with
+`--sha256`. The latter remains available to explicitly declare a client-computed digest,
+which is not proof of the bytes Drime stored. If verification fails after upload, the
+entry remains on Drime. For mismatch, unverified results, or post-upload API failures,
+the command reports the entry ID and local SHA-256 when available, without automatic
+deletion or retry.
+
+#### Current rclone behavior
+
+As of 2026-12-13, the [published rclone Drime documentation](https://rclone.org/drime/)
+says modification times and hashes are unsupported. Default sync therefore compares file
+sizes, not content. The
+[rclone SHA-256 and modification-time PR #10116](https://github.com/rclone/rclone/pull/10116)
+remains unreleased; do not assume `rclone --checksum` provides Drime SHA-256 support
+until it lands in a release and that release advertises the hash capability. The
+upstream review discussion also cautions against duplicating rclone core's post-transfer
+comparison and cleanup inside the backend.
+
+When Drime-specific entry IDs and integrity semantics matter, prefer the native rclone
+`drime` backend over the PyDrime S3 compatibility server. Until native hash support is
+released, `rclone check --download` compares the actual bytes by downloading both sides:
+
+```bash
+rclone check /local/path drime:remote/path --download
+```
+
+For an exact Drime entry ID, PyDrime can verify a known local file directly:
+
+```bash
+pydrime file verify-integrity ENTRY_ID --file /local/path/file
+```
+
+#### Large objects and future provider support
+
+Server-side hashing can be slow for multi-gigabyte objects and may exceed Drime's
+reported roughly 120-second gateway timeout. A timeout can leave the uploaded object
+without a usable server hash. Treat the result as unverified or as a post-upload
+verification error, not as a match, and use the preserved entry ID to reconcile it.
+
+Trusted hashes for old or externally uploaded entries require an explicit Drime
+contract, such as a dedicated server-hash endpoint, an unambiguous compute-hash
+operation, or verified-hash provenance in file-entry responses. Do not send a fabricated
+all-zero digest to trigger hash computation. Until that contract exists, PyDrime keeps
+syncengine's `content_hash` capability disabled.
 
 ### Sync Files
 

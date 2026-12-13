@@ -36,6 +36,7 @@ Or catch specific exceptions for fine-grained error handling:
         print(f"Other API error: {e}")
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 
@@ -186,6 +187,39 @@ class DrimeUploadError(DrimeAPIError):
     - Upload chunk fails
     - Upload completion fails
     """
+
+
+class PostUploadVerificationError(DrimeUploadError):
+    """Upload succeeded, but exact-entry verification raised an error.
+
+    Parameters
+    ----------
+    entry_id : int
+        Exact Drime entry ID returned by the upload operation.
+    local_sha256 : str
+        Local SHA-256 digest calculated before upload.
+    upload_response : Mapping[str, Any]
+        Raw response returned by the upload operation.
+    cause : BaseException
+        Original error raised while requesting or interpreting verification.
+    """
+
+    def __init__(
+        self,
+        *,
+        entry_id: int,
+        local_sha256: str,
+        upload_response: Mapping[str, Any],
+        cause: BaseException,
+    ) -> None:
+        super().__init__(
+            f"Upload succeeded for entry {entry_id}, but "
+            f"integrity verification failed: {cause}"
+        )
+        self.entry_id = entry_id
+        self.local_sha256 = local_sha256
+        self.upload_response = upload_response
+        self.cause = cause
 
 
 class DrimeDownloadError(DrimeAPIError):

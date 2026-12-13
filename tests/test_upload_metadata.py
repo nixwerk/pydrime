@@ -4,8 +4,11 @@ import hashlib
 from pathlib import Path
 from unittest.mock import Mock
 
-from pydrime.api import DrimeClient
+import pytest
+
+from pydrime.api import DrimeClient, _calculate_file_sha256
 from pydrime.cli.adapters import _DrimeClientAdapter
+from pydrime.exceptions import DrimeUploadError
 
 
 def test_direct_upload_sends_default_mtime_and_optional_sha256(tmp_path: Path) -> None:
@@ -108,16 +111,18 @@ def test_presigned_upload_sends_metadata_to_entry_registration(
     assert registration.kwargs["json"]["fileHash"] == digest
 
 
-def test_sync_upload_preserves_mtime_and_calculates_sha256(tmp_path: Path) -> None:
+def test_sync_upload_preserves_mtime_without_declaring_sha256(
+    tmp_path: Path,
+) -> None:
     file_path = tmp_path / "sync.bin"
-    content = b"sync upload"
-    file_path.write_bytes(content)
+    file_path.write_bytes(b"sync upload")
     expected_mtime = int(file_path.stat().st_mtime * 1000)
-    expected_hash = hashlib.sha256(content).hexdigest()
     client = DrimeClient(api_key="test-token")
     client._detect_mime_type = Mock(return_value="application/octet-stream")
     client._request = Mock(
-        return_value={"fileEntry": {"file_size": len(content), "users": [{}]}}
+        return_value={
+            "fileEntry": {"file_size": file_path.stat().st_size, "users": [{}]}
+        }
     )
     adapter = _DrimeClientAdapter(client)
 
@@ -125,4 +130,16 @@ def test_sync_upload_preserves_mtime_and_calculates_sha256(tmp_path: Path) -> No
 
     request = client._request.call_args
     assert request.kwargs["data"]["lastModified"] == str(expected_mtime)
-    assert request.kwargs["data"]["fileHash"] == expected_hash
+    assert "fileHash" not in request.kwargs["data"]
+
+
+def test_calculate_file_sha256_translates_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = OSError("read failed")
+    monkeypatch.setattr("pydrime.api.sha256_file", Mock(side_effect=error))
+
+    with pytest.raises(DrimeUploadError, match="Could not calculate SHA-256") as raised:
+        _calculate_file_sha256(tmp_path / "file.bin")
+
+    assert raised.value.__cause__ is error
