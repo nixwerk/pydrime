@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixed
+
+- Make `pydrime file verify-integrity` exit non-zero for a mismatch or an unusable
+  response, and preserve semantic result data in JSON failures.
+
 ### Breaking Changes
 
 - Move workspace management into the `pydrime workspace` group and remove the former
@@ -34,10 +39,15 @@ All notable changes to this project will be documented in this file.
 - Require confirmation for destructive file and workspace operations. Use `--yes` for
   non-interactive deletion, and enter archive passwords through hidden prompts.
 
+- Stop advertising arbitrary Drime `file_hash` metadata as a guaranteed syncengine
+  content hash because its provenance cannot be established. Sync comparison can fall
+  back to size/mtime.
+
 ### Documentation
 
-- Distinguish Drime's opaque `hash`, optional content `file_hash`, and syncengine's
-  `download_id`. Document SHA-256 integrity verification.
+- Distinguish Drime's opaque `hash`, declared `file_hash` upload metadata,
+  workspace-wide hash lookup, upload-response checks, and exact-entry server-side
+  integrity verification.
 - Defer VaultConfig adoption and credential migration to a separate follow-up. This
   release retains the existing vault configuration behavior.
 

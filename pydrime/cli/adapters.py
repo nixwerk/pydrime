@@ -97,7 +97,7 @@ class _SyncFileEntry:
 
     @property
     def hash(self) -> str:
-        """Return content metadata, never the opaque download address."""
+        """Return declared Drime hash metadata; not advertised as verified."""
         return getattr(self._entry, "file_hash", None) or ""
 
     @property
@@ -167,9 +167,12 @@ class _DrimeClientAdapter:
     only for non-protocol convenience APIs used by existing CLI flows.
     """
 
+    # FileEntry.file_hash may originate from client-supplied upload metadata.
+    # Without provenance, PyDrime cannot advertise it to syncengine as a
+    # guaranteed independently verified content hash.
     capabilities = StorageCapabilities(
-        content_hash=True,
-        content_hash_algorithm="sha256",
+        content_hash=False,
+        content_hash_algorithm=None,
         modification_time=True,
         stable_entry_id=True,
         move=True,

@@ -9,6 +9,7 @@ import click
 
 from ..config import config
 from ..exceptions import DrimeAPIError
+from ..integrity import IntegrityService, IntegrityStatus
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from .api_command_helpers import prompt_secret, require_api_client, resolve_workspace_id
@@ -236,10 +237,41 @@ def verify_integrity(
         _handle_error(ctx, out, ValueError("Provide exactly one of --file or --sha256"))
     try:
         expected_hash = sha256_file(file_path) if file_path is not None else sha256
-        result = require_api_client(ctx, out).verify_file_integrity(
-            entry_id, expected_hash or ""
+        client = require_api_client(ctx, out)
+        result = IntegrityService(client).verify_entry(entry_id, expected_hash or "")
+        payload = {
+            "entry_id": result.entry_id,
+            "status": result.status.value,
+            "expected_sha256": result.expected_sha256,
+            "server_sha256": result.server_sha256,
+            "reason": result.reason,
+        }
+        if result.status is IntegrityStatus.VERIFIED:
+            if out.json_output:
+                out.output_json(payload, ok=True)
+            else:
+                out.print("Integrity verified")
+                out.print(f"  Entry ID: {result.entry_id}")
+                out.print(f"  Expected: {result.expected_sha256}")
+                out.print(f"  Server:   {result.server_sha256}")
+            return
+
+        message = (
+            "Integrity mismatch"
+            if result.status is IntegrityStatus.MISMATCH
+            else "Integrity could not be verified"
         )
-        _render_result(out, result)
+        if out.json_output:
+            out.output_json(payload, ok=False, error=message)
+            ctx.exit(1)
+
+        out.print(message)
+        out.print(f"  Entry ID: {result.entry_id}")
+        out.print(f"  Expected: {result.expected_sha256}")
+        out.print(f"  Server:   {result.server_sha256 or 'unavailable'}")
+        if result.reason is not None:
+            out.print(f"  Reason:   {result.reason}")
+        ctx.exit(1)
     except (DrimeAPIError, OSError, ValueError) as exc:
         _handle_error(ctx, out, exc)
 

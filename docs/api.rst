@@ -204,17 +204,50 @@ metadata and is not assumed to be present in file-entry responses.
 ``client_last_modified``, and ``captured_at`` response fields. These fields may be
 absent when Drime does not return them.
 
-``check_file_hash`` checks whether a 64-character hexadecimal SHA-256 digest
-exists in a workspace. ``verify_file_integrity`` compares a file entry against a
-SHA-256 digest and returns the server's verification response. These content-hash
-operations are separate from Drime's opaque file identifier:
+Integrity Semantics
+~~~~~~~~~~~~~~~~~~~
 
-* ``FileEntry.hash`` is Drime's opaque provider identifier used for download and
-  share-style addressing. It is not a content digest.
-* ``FileEntry.file_hash`` is a separate content hash when Drime supplies it.
-* The sync adapter maps the opaque ``hash`` to syncengine's ``download_id`` and
-  keeps ``file_hash`` separate. Content-hash capability remains conservative
-  until the Drime listing pipeline is verified end to end.
+``check_file_hash`` performs a workspace-wide lookup for matching declared hash
+metadata. It does not prove that a particular entry ID contains the matching bytes.
+The low-level ``DrimeClient.verify_file_integrity`` method remains available and
+returns Drime's raw response. For provider-level interpretation, use
+``IntegrityService``:
+
+.. code-block:: python
+
+   from pydrime import DrimeClient, IntegrityService, IntegrityStatus
+
+   client = DrimeClient(api_key="...")
+   integrity = IntegrityService(client)
+   result = integrity.verify_entry(entry_id=123, expected_sha256="a" * 64)
+
+   if result.status is IntegrityStatus.VERIFIED:
+       print(result.server_sha256)
+
+``IntegrityService`` returns a typed result. A valid explicit negative with a
+different server hash is ``MISMATCH``. Malformed or contradictory successful
+responses are ``UNVERIFIED``. Only a true ``verified`` value paired with a valid
+matching ``serverHash`` is ``VERIFIED``. Mismatches are results, not HTTP exceptions;
+transport, authentication, and policy failures continue to raise the existing client
+exceptions.
+
+``FileEntry.hash`` is Drime's opaque provider identifier used for downloads. In
+contrast, ``FileEntry.file_hash`` is declared SHA-256 metadata whose provenance may be
+client supplied. Its presence alone does not establish that Drime independently
+verified the stored object. The sync adapter keeps this metadata accessible but does
+not advertise arbitrary ``file_hash`` values as verified content hashes.
+
+Upload ``verify_upload`` checks response completeness/metadata, currently file size and
+users. It is not the exact-entry server-side ``verify-integrity`` content check.
+
+.. autoclass:: pydrime.integrity.IntegrityService
+   :members:
+
+.. autoclass:: pydrime.integrity.IntegrityVerification
+   :members:
+
+.. autoclass:: pydrime.integrity.IntegrityStatus
+   :members:
 
 Additional file and folder methods include ``move_file_entries``,
 ``duplicate_file_entries``, ``restore_file_entries``, ``extract_archive``,

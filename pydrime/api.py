@@ -359,7 +359,11 @@ def _resolve_upload_metadata(
     file_hash: str | None,
     preserve_mtime: bool,
 ) -> tuple[int | None, str | None]:
-    """Resolve upload metadata defaults and validate a supplied content hash."""
+    """Resolve upload defaults and validate declared SHA-256 metadata.
+
+    A supplied digest is declared upload metadata, not proof of independent
+    verification of the stored object.
+    """
     if last_modified is None and preserve_mtime:
         last_modified = int(file_path.stat().st_mtime * 1000)
     if file_hash is not None:
@@ -382,7 +386,10 @@ def _upload_entry_metadata(
 
 
 def _calculate_file_sha256(file_path: Path) -> str:
-    """Calculate a file's SHA-256 digest without loading it into memory."""
+    """Calculate a local SHA-256 digest for declared upload metadata.
+
+    This digest alone does not establish that Drime verified the stored bytes.
+    """
     digest = hashlib.sha256()
     try:
         with file_path.open("rb") as file_obj:
@@ -1031,6 +1038,10 @@ class DrimeClient(SharingMixin):
             )
             or params.get("pageId") in {"recent", "trash", "starred", "shared"}
         )
+        read_like_post = (
+            path == "/file-entries/hash/check"
+            or re.fullmatch(r"/file-entries/\d+/verify-integrity", path) is not None
+        )
         if "vault" in path:
             action = Action.VAULT
         elif global_file_view or path in {"/user/space-usage", "/workspace_files"}:
@@ -1049,7 +1060,7 @@ class DrimeClient(SharingMixin):
             action = Action.MKDIR
         elif method in {"PUT", "PATCH"} and "file-entries" in path:
             action = Action.RENAME
-        elif method == "GET":
+        elif read_like_post or method == "GET":
             action = Action.READ
         else:
             action = Action.WRITE
@@ -1404,7 +1415,7 @@ class DrimeClient(SharingMixin):
             parent_id: Optional parent folder ID.
             progress_callback: Optional upload progress callback.
             last_modified: Optional source modification time in epoch milliseconds.
-            file_hash: Optional hexadecimal SHA-256 digest.
+            file_hash: Declared SHA-256 metadata; not proof stored bytes were verified.
             preserve_mtime: Include the source modification time when not overridden.
 
         Returns:
@@ -1512,7 +1523,7 @@ class DrimeClient(SharingMixin):
             progress_callback: Optional callback receiving uploaded and total bytes.
 
             last_modified: Optional source modification time in epoch milliseconds.
-            file_hash: Optional hexadecimal SHA-256 digest.
+            file_hash: Declared SHA-256 metadata; not proof stored bytes were verified.
             preserve_mtime: Include the source modification time when not overridden.
         Returns:
             Upload response data.
@@ -1759,7 +1770,7 @@ class DrimeClient(SharingMixin):
             progress_callback: Optional callback function(bytes_uploaded,
                 total_bytes) for tracking upload progress
             last_modified: Optional source modification time in epoch milliseconds.
-            file_hash: Optional hexadecimal SHA-256 digest.
+            file_hash: Declared SHA-256 metadata; not proof stored bytes were verified.
             preserve_mtime: Include the source modification time when not overridden.
 
         Returns:
@@ -1854,7 +1865,7 @@ class DrimeClient(SharingMixin):
         response: dict[str, Any],
         expected_size: int,
     ) -> tuple[bool, str]:
-        """Verify upload was successful by checking the response data.
+        """Check response completeness and metadata, not stored-byte integrity.
 
         Args:
             response: Upload response containing fileEntry data
@@ -1903,9 +1914,10 @@ class DrimeClient(SharingMixin):
     ) -> Any:
         """Upload a file to Drime Cloud.
 
-        Automatically chooses between direct form upload and multipart upload
-        based on file size. After upload, verifies that the file size and users
-        fields are correctly set.
+        Automatically chooses between direct form upload and multipart upload based on
+        file size. When enabled, ``verify_upload`` checks response completeness and
+        metadata, currently file size and users. This is not server-side content
+        integrity verification.
 
         When a relative_path with folder components is provided
         (e.g., "folder1/folder2/file.txt"), this method will:
@@ -1935,15 +1947,13 @@ class DrimeClient(SharingMixin):
                 total_bytes)
             message_callback: Optional callback function(message) for user
                 notifications about upload status and retries
-            verify_upload: Whether to verify the upload was successful by
-                checking size and users fields (default: True)
+            verify_upload: Check response size/users, not stored-byte integrity.
             max_upload_retries: Maximum number of upload retry attempts if
                 verification fails (default: 3)
             last_modified: Optional source modification time in epoch milliseconds.
-            file_hash: Optional hexadecimal SHA-256 digest.
+            file_hash: Declared SHA-256 metadata; not proof stored bytes were verified.
             preserve_mtime: Include source mtime unless an explicit value is provided.
-            calculate_sha256: Calculate and send a digest when file_hash is not
-                provided.
+            calculate_sha256: Compute once and send SHA-256 metadata when needed.
 
         Returns:
             Upload response data with 'status' and 'fileEntry' keys

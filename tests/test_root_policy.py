@@ -45,6 +45,18 @@ def rooted_policy(monkeypatch: pytest.MonkeyPatch) -> ExecutionPolicy:
     return policy
 
 
+@pytest.fixture
+def read_only_policy(monkeypatch: pytest.MonkeyPatch) -> ExecutionPolicy:
+    policy = ExecutionPolicy.from_profile(
+        "read-only",
+        {"locked": True, "workspace_id": 9, "policy": {"read": True}},
+        None,
+        None,
+    )
+    monkeypatch.setattr(config, "execution_policy", policy)
+    return policy
+
+
 def _entry_lookup(parents: dict[int, int | None], hashes: dict[str, int] | None = None):
     def request(method: str, endpoint: str, **kwargs):
         if endpoint == "/drive/file-entries":
@@ -153,6 +165,90 @@ def test_nested_entry_is_allowed_but_outside_id_and_hash_are_denied(
         )
 
 
+def test_read_only_locked_profile_can_verify_entry(
+    read_only_policy: ExecutionPolicy,
+) -> None:
+    client = DrimeClient(api_key="test-token")
+    request = {"json": {"sha256": "a" * 64}}
+
+    client._enforce_local_policy("POST", "/file-entries/41/verify-integrity", request)
+
+    assert request["json"]["workspaceId"] == 9
+
+
+def test_locked_profile_without_read_cannot_verify_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policy = ExecutionPolicy.from_profile(
+        "no-read",
+        {"locked": True, "workspace_id": 9, "policy": {"write": True}},
+        None,
+        None,
+    )
+    monkeypatch.setattr(config, "execution_policy", policy)
+    client = DrimeClient(api_key="test-token")
+
+    with pytest.raises(DrimePolicyError, match="denies action 'read'"):
+        client._enforce_local_policy(
+            "POST",
+            "/file-entries/41/verify-integrity",
+            {"json": {"sha256": "a" * 64}},
+        )
+
+
+def test_read_only_rooted_profile_still_rejects_hash_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    policy = ExecutionPolicy.from_profile(
+        "read-only-rooted",
+        {
+            "locked": True,
+            "workspace_id": 9,
+            "root_folder_id": 10,
+            "policy": {"read": True},
+        },
+        None,
+        None,
+    )
+    monkeypatch.setattr(config, "execution_policy", policy)
+    client = DrimeClient(api_key="test-token")
+
+    with pytest.raises(DrimePolicyError, match="cannot be constrained"):
+        client._enforce_local_policy(
+            "POST",
+            "/file-entries/hash/check",
+            {"json": {"fileHash": "a" * 64}},
+        )
+
+
+def test_rooted_profile_allows_integrity_verification_inside_root(
+    rooted_policy: ExecutionPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = DrimeClient(api_key="test-token")
+    monkeypatch.setattr(client, "_request", _entry_lookup({20: 10, 30: 20}))
+    request = {"json": {"sha256": "a" * 64}}
+
+    client._enforce_local_policy("POST", "/file-entries/30/verify-integrity", request)
+
+    assert request["json"]["workspaceId"] == 9
+
+
+def test_rooted_profile_rejects_integrity_verification_outside_root(
+    rooted_policy: ExecutionPolicy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = DrimeClient(api_key="test-token")
+    monkeypatch.setattr(client, "_request", _entry_lookup({99: 0}))
+
+    with pytest.raises(DrimePolicyError, match="outside the configured root"):
+        client._enforce_local_policy(
+            "POST",
+            "/file-entries/99/verify-integrity",
+            {"json": {"sha256": "a" * 64}},
+        )
+
+
 def test_move_checks_source_and_destination_containment(
     rooted_policy: ExecutionPolicy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,13 +310,13 @@ def test_rooted_profile_rejects_unscopable_endpoints(
 ) -> None:
     client = DrimeClient(api_key="test-token")
 
-    for endpoint in (
-        "/file-entries/hash/check",
-        "/vault/file-entries/download/hash",
+    for method, endpoint in (
+        ("POST", "/file-entries/hash/check"),
+        ("GET", "/vault/file-entries/download/hash"),
     ):
         with pytest.raises(DrimePolicyError, match="cannot be constrained"):
             client._enforce_local_policy(
-                "GET", endpoint, {"params": {"workspaceId": 9}}
+                method, endpoint, {"params": {"workspaceId": 9}}
             )
 
     with pytest.raises(DrimePolicyError, match="cannot be constrained"):

@@ -1283,14 +1283,73 @@ Verify a remote entry using a local file or an expected SHA-256 digest.
 * ``--file FILE`` - Existing local file whose SHA-256 digest is compared
 * ``--sha256 TEXT`` - Expected SHA-256 digest
 
-Provide exactly one of ``--file`` or ``--sha256``. Drime's opaque ``hash``
-identifier is not a content digest. Use root-level ``--json`` for structured
-results.
+Provide exactly one of ``--file`` or ``--sha256``. ``hash-check`` answers whether a
+matching declared hash exists somewhere in the selected workspace. It does not prove
+that ``ENTRY_ID`` is the object with those bytes. ``verify-integrity`` checks that
+exact entry against the expected digest. Root-level ``--json`` emits a
+``pydrime.cli.v1`` result envelope.
 
-**Example:**
+The semantic result is one of:
+
+* ``VERIFIED``: Drime returned ``verified=true`` and a valid ``serverHash`` matching the
+  expected digest.
+* ``MISMATCH``: Drime returned ``verified=false`` and a valid, different ``serverHash``.
+* ``UNVERIFIED``: the response is malformed, missing required data, or contradictory.
+
+Only ``VERIFIED`` exits with status 0. ``MISMATCH`` and ``UNVERIFIED`` both exit with
+status 1. API, authentication, network, and policy failures retain their usual error
+handling. Human output includes the entry ID and both hashes; unverified results also
+include a reason.
+
+.. code-block:: text
+
+   Integrity verified
+     Entry ID: 123
+     Expected: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+     Server:   aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+   Integrity mismatch
+     Entry ID: 123
+     Expected: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+     Server:   bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+Machine-readable mismatch results keep semantic data in the standard envelope:
+
+.. code-block:: json
+
+   {
+     "schema": "pydrime.cli.v1",
+     "ok": false,
+     "command": "file verify-integrity",
+     "context": {},
+     "data": {
+       "entry_id": 123,
+       "status": "mismatch",
+       "expected_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "server_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "reason": null
+     },
+     "warnings": [],
+     "error": {
+       "code": "operation_failed",
+       "message": "Integrity mismatch",
+       "http_status": null,
+       "required_scope": null,
+       "retryable": false,
+       "retry_after": null,
+       "details": null
+     }
+   }
+
+Upload ``verify_upload`` is different: it checks upload-response completeness/metadata
+(currently file size and users), not the bytes stored for the exact entry.
+
+**Examples:**
 
 .. code-block:: bash
 
+   pydrime file verify-integrity 123 --file ./report.pdf
+   pydrime file verify-integrity 123 --sha256 SHA256_HEX
    pydrime --json file verify-integrity 123 --file ./report.pdf
 
 metadata

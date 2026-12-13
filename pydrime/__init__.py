@@ -1,6 +1,7 @@
 """Drime Cloud Uploader - CLI tool for uploading files to Drime Cloud."""
 
 from .api import DrimeClient
+from .integrity import IntegrityService, IntegrityStatus, IntegrityVerification
 from .exceptions import (
     DrimeAPIError,
     DrimeAuthenticationError,
@@ -38,6 +39,9 @@ __all__ = [
     "DrimeRateLimitError",
     "DrimeUploadError",
     "FileEntriesManager",
+    "IntegrityService",
+    "IntegrityStatus",
+    "IntegrityVerification",
     "RemoteFileVerificationResult",
     "calculate_drime_hash",
     "decode_drime_hash",

@@ -467,17 +467,21 @@ arguments. Destructive `rm` and workspace deletion prompt for confirmation; use 
 for non-interactive operation. Use `pydrime rm --empty-trash --yes` to permanently empty
 the trash.
 
-Drime's `hash` is an opaque provider identifier used for downloads, not a content
-digest. `file_hash` is a separate content hash when supplied by Drime. The sync adapter
-maps the opaque value to syncengine's `download_id` and keeps content hash metadata
-separate. The adapter does not advertise verified content-hash capability until the
-listing behavior is verified end to end.
+Integrity values have different meanings:
 
-Drime's `hash` is an opaque provider identifier used for downloads, not a content
-digest. `file_hash` is a separate content hash when supplied by Drime. The sync adapter
-maps the opaque value to syncengine's `download_id` and keeps content hash metadata
-separate. The adapter does not advertise verified content-hash capability until the
-listing behavior is verified end to end.
+| Value or operation              | Meaning                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `FileEntry.hash`                | Opaque Drime provider identifier used for downloads, not a content digest.                           |
+| `FileEntry.file_hash`           | Declared SHA-256 metadata. It may be client supplied and does not prove server verification.         |
+| `pydrime file hash-check`       | Workspace-wide lookup for matching declared hash metadata, not proof about a specific entry's bytes. |
+| `pydrime file verify-integrity` | Exact-entry server check against the expected SHA-256.                                               |
+| Upload `verify_upload`          | Checks upload-response completeness/metadata (currently size and users), not stored-byte integrity.  |
+
+`verify-integrity` exits 0 for `VERIFIED` and 1 for both `MISMATCH` and `UNVERIFIED`.
+The sync adapter maps the opaque `hash` to syncengine's `download_id`, but does not
+advertise `file_hash` as a content-hash capability because provenance cannot be
+guaranteed for arbitrary entries. Default sync comparison therefore falls back to
+size/mtime where needed.
 
 ### Sync Files
 

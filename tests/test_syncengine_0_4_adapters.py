@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
+from syncengine import ComparisonMode, SyncConfig, SyncEngine, SyncMode, SyncPair
 from syncengine.protocols import (
     FileEntriesManagerProtocol,
     StorageCapabilitiesProvider,
@@ -62,8 +63,8 @@ def test_drime_adapter_satisfies_syncengine_04_protocols() -> None:
     assert isinstance(adapter, StorageClientProtocol)
     assert isinstance(adapter, StorageCapabilitiesProvider)
     assert isinstance(manager, FileEntriesManagerProtocol)
-    assert adapter.capabilities.content_hash is True
-    assert adapter.capabilities.content_hash_algorithm == "sha256"
+    assert adapter.capabilities.content_hash is False
+    assert adapter.capabilities.content_hash_algorithm is None
     assert adapter.capabilities.modification_time is True
     assert adapter.capabilities.stable_entry_id is True
     assert adapter.capabilities.move is True
@@ -81,6 +82,45 @@ def test_drime_file_entry_separates_content_hash_and_download_id() -> None:
     assert entry.download_id == "opaque-download-address"
 
     assert entry.updated_at == "2026-01-03T00:00:00+00:00"
+
+
+def test_default_sync_runs_without_advertised_content_hash(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    client = MagicMock(spec=DrimeClient)
+    adapter = _DrimeClientAdapter(client, workspace_id=43)
+    manager = MagicMock(spec=FileEntriesManager)
+    manager.get_all_recursive.return_value = []
+
+    def entries_manager_factory(_client, storage_id: int) -> _FileEntriesManagerAdapter:
+        assert storage_id == 43
+        return _FileEntriesManagerAdapter(manager)
+
+    output = MagicMock()
+    output.quiet = True
+    engine = SyncEngine(
+        adapter,
+        entries_manager_factory,
+        output=output,
+        config=SyncConfig(),
+    )
+
+    assert engine.config.comparison_mode is ComparisonMode.HASH_THEN_MTIME
+    assert engine.storage_capabilities.content_hash is False
+    assert engine.content_hash_algorithm is None
+    result = engine.sync_pair(
+        SyncPair(
+            source=source,
+            destination="",
+            sync_mode=SyncMode.TWO_WAY,
+            storage_id=43,
+        ),
+        dry_run=True,
+        use_streaming=False,
+    )
+
+    assert result["errors"] == 0
+    manager.get_all_recursive.assert_called_once_with(folder_id=None, path_prefix="")
 
 
 def test_drime_download_accepts_download_id_keyword(tmp_path: Path) -> None:

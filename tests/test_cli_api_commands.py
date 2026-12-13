@@ -198,11 +198,21 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
     assert result.exit_code == 0
     api_client.check_file_hash.assert_called_once_with(expected_hash, 9)
 
-    api_client.verify_file_integrity.return_value = {"valid": True}
+    api_client.verify_file_integrity.return_value = {
+        "status": "success",
+        "verified": True,
+        "serverHash": expected_hash,
+    }
     result = runner.invoke(
         main, ["--json", "file", "verify-integrity", "10", "--file", str(local_file)]
     )
     assert result.exit_code == 0
+    file_payload = json.loads(result.output)
+    assert file_payload["ok"] is True
+    assert file_payload["data"]["status"] == "verified"
+    assert file_payload["data"]["entry_id"] == 10
+    assert file_payload["data"]["expected_sha256"] == expected_hash
+    assert file_payload["data"]["server_sha256"] == expected_hash
     api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
 
     api_client.verify_file_integrity.reset_mock()
@@ -211,7 +221,104 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
         ["--json", "file", "verify-integrity", "10", "--sha256", expected_hash],
     )
     assert result.exit_code == 0
+    assert json.loads(result.output)["data"]["status"] == "verified"
     api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
+
+
+def test_verify_integrity_mismatch_json_preserves_semantic_data(runner, api_client):
+    expected_hash = "a" * 64
+    server_hash = "b" * 64
+    api_client.verify_file_integrity.return_value = {
+        "status": "success",
+        "verified": False,
+        "serverHash": server_hash,
+    }
+
+    result = runner.invoke(
+        main,
+        ["--json", "file", "verify-integrity", "10", "--sha256", expected_hash],
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["data"]["status"] == "mismatch"
+    assert payload["data"]["entry_id"] == 10
+    assert payload["data"]["expected_sha256"] == expected_hash
+    assert payload["data"]["server_sha256"] == server_hash
+    assert result.output.strip().endswith("}")
+
+
+def test_verify_integrity_unverified_json_preserves_reason(runner, api_client):
+    expected_hash = "a" * 64
+    api_client.verify_file_integrity.return_value = {
+        "status": "success",
+        "verified": True,
+    }
+
+    result = runner.invoke(
+        main,
+        ["--json", "file", "verify-integrity", "10", "--sha256", expected_hash],
+    )
+
+    assert result.exit_code == 1
+    payload = json.loads(result.output)
+    assert payload["ok"] is False
+    assert payload["data"]["status"] == "unverified"
+    assert payload["data"]["reason"] is not None
+
+
+def test_verify_integrity_human_negative_results(runner, api_client):
+    expected_hash = "a" * 64
+    server_hash = "b" * 64
+    api_client.verify_file_integrity.return_value = {
+        "status": "success",
+        "verified": False,
+        "serverHash": server_hash,
+    }
+
+    mismatch = runner.invoke(
+        main,
+        ["file", "verify-integrity", "10", "--sha256", expected_hash],
+    )
+
+    assert mismatch.exit_code == 1
+    assert "Integrity mismatch" in mismatch.output
+    assert expected_hash in mismatch.output
+    assert server_hash in mismatch.output
+
+    api_client.verify_file_integrity.return_value = {"verified": True}
+    unverified = runner.invoke(
+        main,
+        ["file", "verify-integrity", "10", "--sha256", expected_hash],
+    )
+
+    assert unverified.exit_code == 1
+    assert "Integrity could not be verified" in unverified.output
+    assert "Reason:" in unverified.output
+
+
+def test_verify_integrity_requires_exactly_one_input(runner, api_client, tmp_path):
+    local_file = tmp_path / "content.bin"
+    local_file.write_bytes(b"content")
+
+    missing = runner.invoke(main, ["file", "verify-integrity", "10"])
+    both = runner.invoke(
+        main,
+        [
+            "file",
+            "verify-integrity",
+            "10",
+            "--file",
+            str(local_file),
+            "--sha256",
+            "a" * 64,
+        ],
+    )
+
+    assert missing.exit_code == 1
+    assert both.exit_code == 1
+    api_client.verify_file_integrity.assert_not_called()
 
 
 def test_extract_rejects_password_prompt_in_json_mode(runner, api_client):
