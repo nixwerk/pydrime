@@ -2,73 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [v0.9.0] - Unreleased
+### Added
+- Added `pydrime upload --verify-integrity` and reusable verified-upload services
+- Added `IntegrityService.verify_file()` for shared local-file verification
+- Added Drime API and CLI operations
+- Added workspace-aware storage usage and file statistics
+
+### Changed
+- **BREAKING:** Changed workspace management to use the `pydrime workspace` group
+- **BREAKING:** Changed folder commands to use the `pydrime folder` group
+- **BREAKING:** Changed file-only commands to use the `pydrime file` group
+- **BREAKING:** Changed duplicate search, entry update, and available-name command paths
+- Changed requirements to Python 3.10 or newer and `syncengine>=0.4.0,<0.5`
+- Changed to syncengine 0.4 canonical sync mode names while retaining documented pydrime legacy aliases
+- Changed destructive file and workspace operations to require confirmation
+- Changed duplicate deletion to require explicit `--yes` when prompting is unavailable
+- Changed vault lock and unlock shell protocols and long-running server commands to reject `--json`
+- Changed sync to stop advertising arbitrary Drime `file_hash` as a guaranteed content hash
+- Changed sync uploads to stop implicitly declaring a client-computed SHA-256
 
 ### Fixed
-
-- Make `pydrime file verify-integrity` exit non-zero for a mismatch or an unusable
-  response, and preserve semantic result data in JSON failures.
-
-### Breaking Changes
-
-- Move workspace management into the `pydrime workspace` group and remove the former
-  flat management commands. Available subcommands include `list`, `use`, `show`,
-  `create`, `rename`, `delete`, `avatar`, `roles`, and `stats`.
-- Group folder-specific commands under `pydrime folder`: `folders` becomes
-  `folder list`, `folder-count` becomes `folder count`, and `folder-path` becomes
-  `folder path`.
-- Group file-only commands under `pydrime file`, including `cat`, `head`, `tail`,
-  `hash-check`, `verify-integrity`, `metadata`, `tags`, `backups`, `convert`, and
-  `extract`. Remove the former flat root commands.
-
-- Expose duplicate search as `pydrime file duplicates`, replace `file-update` with
-  `pydrime update-entry`, and move `available-name` to `pydrime folder available-name`.
-
-### Compatibility
-
-- Require Python 3.10 or newer and `syncengine>=0.4.0,<0.5`.
-- Use syncengine 0.4 canonical sync mode names and retain the documented pydrime legacy
-  aliases.
-
-### Features
-
-- Add `pydrime upload --verify-integrity` and reusable verified-upload services. The
-  operation hashes once, uploads without declaring `fileHash`, and verifies the exact
-  returned entry ID. Mismatch and unverified outcomes remain distinct from upload
-  errors.
-- Add `IntegrityService.verify_file()` as a shared local-file verification operation.
-- Add Drime user, workspace, notification, file, folder, metadata, move, duplicate,
-  restore, archive extraction, tag, backup-history, conversion, and integrity operations
-  to the API and CLI.
-- Add workspace-aware storage usage and file statistics.
-
-### Safety
-
-- Require confirmation for destructive file and workspace operations. Use `--yes` for
-  non-interactive deletion, and enter archive passwords through hidden prompts.
-
-- Require explicit `--yes` for duplicate deletion whenever prompting is unavailable.
-  JSON requests without consent return `interaction_required` without deleting files.
-- Reject `--json` for vault lock/unlock shell protocols and long-running server
-  commands.
-- Stop advertising arbitrary Drime `file_hash` metadata as a guaranteed syncengine
-  content hash because its provenance cannot be established. Sync comparison can fall
-  back to size/mtime.
-- Stop normal PyDrime sync uploads from implicitly declaring a client-computed SHA-256;
-  explicit `pydrime upload --sha256` remains available as declared metadata only.
+- Fixed integrity verification failure exit codes and JSON result data
 
 ### Documentation
+- Documented distinctions between Drime hashes and integrity verification
+- Documented verified uploads and remote hash verification limitations
+- Documented the deferral of VaultConfig adoption and credential migration
+- Documented finalized CLI paths and exceptions to global JSON output in the README and guides
 
-- Distinguish Drime's opaque `hash`, declared `file_hash` upload metadata,
-  workspace-wide hash lookup, upload-response checks, and exact-entry server-side
-  integrity verification.
-- Document verified uploads, exact-entry semantics, current native rclone Drime
-  limitations, byte-download verification guidance, large-object timeouts, and the
-  provider contract needed before remote hash materialization can be trusted.
-- Defer VaultConfig adoption and credential migration to a separate follow-up. This
-  release retains the existing vault configuration behavior.
-- Update README, CLI reference, and quickstart examples for the finalized command paths
-  and documented exceptions to global JSON output.
+<!-- generated by releaseledger -->
 
 ## 0.6.1
 
@@ -540,4 +503,3 @@ All notable changes to this project will be documented in this file.
 - _(No Category)_ Fix missing mock
 - _(No Category)_ Fix test for windows
 
-<!-- generated by git-cliff -->
