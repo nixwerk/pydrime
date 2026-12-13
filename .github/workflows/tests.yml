@@ -22,3 +22,20 @@ jobs:
     - name: Run wheel packaging smoke test
       if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
       run: pytest tests/test_packaging.py
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - name: Setup uv
+      uses: astral-sh/setup-uv@v6
+    - name: Install documentation dependencies
+      run: uv pip install --system -e '.[dev,docs]'
+    - name: Verify generated CLI reference
+      run: python docs/generate_cli_reference.py --check
+    - name: Build documentation
+      run: python docs/make.py html

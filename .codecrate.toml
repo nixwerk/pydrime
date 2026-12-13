@@ -18,7 +18,6 @@ exclude = [
 include = [
   "**/*.py",
   "**/*.toml",
-  "**/*.rst",
   "**/*.md",
   "**/*.typed",
   "**/*.js",

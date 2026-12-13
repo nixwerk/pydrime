@@ -1283,8 +1283,9 @@ ruff check .
 
 ## API Integration Notes
 
-PyDrime follows the current Drime API contracts. See `docs/api.rst` for the Python API
-reference and `docs/cli.rst` for CLI operations and command behavior.
+PyDrime follows the current Drime API contracts. See the
+[Python API reference](docs/api.md), [CLI behavior guide](docs/cli.md), and
+[generated CLI reference](docs/cli-reference.md) for exact command syntax.
 
 ## Troubleshooting
 
