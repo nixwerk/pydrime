@@ -28,6 +28,7 @@ from syncengine.progress import (  # type: ignore[import-not-found]
     SyncProgressInfo,
     SyncProgressTracker,
 )
+from typing_extensions import Self
 
 from .file_entries_manager import FileEntriesManager
 from .output import OutputFormatter
@@ -197,16 +198,17 @@ class SyncProgressDisplay:
                     folder_info=self._format_folder_progress(info),
                 )
 
-        elif info.event == SyncProgressEvent.DOWNLOAD_BATCH_COMPLETE:
-            # Update final stats for this batch
-            if self._upload_task is not None:
-                self._progress.update(
-                    self._upload_task,
-                    completed=info.folder_bytes_uploaded,
-                    folder_info=self._format_folder_progress(info),
-                )
+        elif (
+            info.event == SyncProgressEvent.DOWNLOAD_BATCH_COMPLETE
+            and self._upload_task is not None
+        ):
+            self._progress.update(
+                self._upload_task,
+                completed=info.folder_bytes_uploaded,
+                folder_info=self._format_folder_progress(info),
+            )
 
-    def __enter__(self) -> SyncProgressDisplay:
+    def __enter__(self) -> Self:
         """Enter context manager - start progress display."""
         self._progress = Progress(
             SpinnerColumn(),
@@ -233,7 +235,7 @@ class SyncProgressDisplay:
         self,
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
-        exc_tb: Any,
+        exc_tb: object,
     ) -> None:
         """Exit context manager - stop progress display."""
         if self._progress is not None:
@@ -369,7 +371,7 @@ class SimpleTextProgressDisplay:
                 file=sys.stderr,
             )
 
-    def __enter__(self) -> SimpleTextProgressDisplay:
+    def __enter__(self) -> Self:
         """Enter context manager."""
         return self
 
@@ -377,7 +379,7 @@ class SimpleTextProgressDisplay:
         self,
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
-        exc_tb: Any,
+        exc_tb: object,
     ) -> None:
         """Exit context manager."""
 

@@ -262,7 +262,7 @@ def test_timestamp_preservation(base_dir: Path) -> dict:
     print_separator("STEP 1: UPLOAD TO CLOUD", "-")
     sync_pair_upload = f"{upload_dir}:localToCloud:/{cloud_folder}"
 
-    exit_code, output = run_sync_command(sync_pair_upload)
+    exit_code, _output = run_sync_command(sync_pair_upload)
 
     if exit_code != 0:
         print_error(f"Upload failed with exit code {exit_code}")

@@ -84,6 +84,6 @@ def _load_htpasswd_for_server(
                 return username.strip(), password_hash.strip()
 
         return None, None
-    except Exception as e:
+    except (OSError, UnicodeError) as e:
         out.warning(f"Error reading .htpasswd file: {e}")
         return None, None

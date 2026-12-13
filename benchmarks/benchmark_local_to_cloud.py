@@ -145,12 +145,12 @@ def cleanup_remote_folder(remote_folder: str) -> None:
     print(f"\n[CLEANUP] Deleting remote folder: {remote_folder}")
     try:
         cmd = ["pydrime", "rm", remote_folder, "--no-trash", "--yes"]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if result.returncode == 0:
             print(f"  + Deleted remote folder: {remote_folder}")
         else:
             print(f"  ! Failed to delete remote folder: {result.stderr.strip()}")
-    except Exception as e:
+    except OSError as e:
         print(f"  ! Error deleting remote folder: {e}")
 
 

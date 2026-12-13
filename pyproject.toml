@@ -24,6 +24,7 @@ dependencies = [
     "tomli>=2; python_version < '3.11'",
     "rich>=13.0.0",
     "syncengine>=0.4.0,<0.5",
+    "typing-extensions>=4.0",
 ]
 classifiers=[
     'Intended Audience :: Developers',

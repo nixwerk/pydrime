@@ -144,7 +144,7 @@ def cleanup_file(file_path: Path) -> None:
     try:
         if file_path.exists():
             os.unlink(file_path)
-    except Exception as e:
+    except OSError as e:
         print_warning(f"Could not delete temp file {file_path}: {e}")
 
 
