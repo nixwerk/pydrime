@@ -162,15 +162,17 @@ class TestSaveAPIKey:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                config.save_api_key("secure_key")
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            config.save_api_key("secure_key")
 
-                # Check that permissions are owner read/write only (0o600)
-                stat_result = config_file.stat()
-                permissions = stat_result.st_mode & 0o777
-                assert permissions == 0o600
+            # Check that permissions are owner read/write only (0o600)
+            stat_result = config_file.stat()
+            permissions = stat_result.st_mode & 0o777
+            assert permissions == 0o600
 
     @patch.dict("os.environ", {}, clear=True)
     def test_save_api_key_updates_instance(self, tmp_path):
@@ -178,12 +180,14 @@ class TestSaveAPIKey:
         config_dir = tmp_path / ".config" / "drime"
         config_file = config_dir / "config"
 
-        with patch.object(Config, "CONFIG_DIR", config_dir):
-            with patch.object(Config, "CONFIG_FILE", config_file):
-                config = Config()
-                # Config might have loaded from global config, so just check it changes
-                config.save_api_key("new_key")
-                assert config.api_key == "new_key"
+        with (
+            patch.object(Config, "CONFIG_DIR", config_dir),
+            patch.object(Config, "CONFIG_FILE", config_file),
+        ):
+            config = Config()
+            # Config might have loaded from global config, so just check it changes
+            config.save_api_key("new_key")
+            assert config.api_key == "new_key"
 
     @patch.dict("os.environ", {}, clear=True)
     def test_get_config_path(self, tmp_path):
