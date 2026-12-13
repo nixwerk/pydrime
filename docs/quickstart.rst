@@ -444,8 +444,8 @@ Drime User and Integrity Operations
 
    pydrime whoami
    pydrime notifications --per-page 20 --page 1
-   pydrime verify-integrity 123 --file ./report.pdf
-   pydrime extract 321 --parent 0 --password
+   pydrime file verify-integrity 123 --file ./report.pdf
+   pydrime file extract 321 --parent 0 --password
 
 The archive password option prompts using hidden input. Do not pass archive
 passwords as command-line values. Destructive file and workspace commands prompt

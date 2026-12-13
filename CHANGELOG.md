@@ -9,6 +9,12 @@ All notable changes to this project will be documented in this file.
 - Move workspace management into the `pydrime workspace` group and remove the former
   flat management commands. Available subcommands include `list`, `use`, `show`,
   `create`, `rename`, `delete`, `avatar`, `roles`, and `stats`.
+- Group folder-specific commands under `pydrime folder`: `folders` becomes
+  `folder list`, `folder-count` becomes `folder count`, and `folder-path` becomes
+  `folder path`.
+- Group file-only commands under `pydrime file`, including `cat`, `head`, `tail`,
+  `hash-check`, `verify-integrity`, `metadata`, `tags`, `backups`, `convert`, and
+  `extract`. Remove the former flat root commands.
 
 ### Compatibility
 

@@ -1100,7 +1100,7 @@ class TestFoldersCommand:
         }
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["folders"])
+        result = runner.invoke(main, ["folder", "list"])
 
         assert result.exit_code == 0
         assert "Documents" in result.output
@@ -1131,7 +1131,7 @@ class TestFoldersCommand:
         }
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["folders", "--workspace", "5"])
+        result = runner.invoke(main, ["folder", "list", "--workspace", "5"])
 
         assert result.exit_code == 0
         assert "Shared Folder" in result.output
@@ -1151,7 +1151,7 @@ class TestFoldersCommand:
         mock_client.get_user_folders.return_value = {"folders": []}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["folders"])
+        result = runner.invoke(main, ["folder", "list"])
 
         assert result.exit_code == 0
         assert "No folders found" in result.output
@@ -1172,7 +1172,7 @@ class TestFoldersCommand:
         }
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["--json", "folders"])
+        result = runner.invoke(main, ["--json", "folder", "list"])
 
         assert result.exit_code == 0
         assert '"folders"' in result.output
@@ -1189,7 +1189,7 @@ class TestFoldersCommand:
         mock_client.get_logged_user.return_value = {"user": None}
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["folders"])
+        result = runner.invoke(main, ["folder", "list"])
 
         assert result.exit_code == 1
         assert "Failed to get user information" in result.output
@@ -1205,7 +1205,7 @@ class TestFoldersCommand:
         mock_client.get_logged_user.side_effect = DrimeAPIError("Network error")
         mock_client_class.return_value = mock_client
 
-        result = runner.invoke(main, ["folders"])
+        result = runner.invoke(main, ["folder", "list"])
 
         assert result.exit_code == 1
         assert "Network error" in result.output
@@ -1215,7 +1215,7 @@ class TestFoldersCommand:
         """Test folders command when not configured."""
         mock_config.is_configured.return_value = False
 
-        result = runner.invoke(main, ["folders"])
+        result = runner.invoke(main, ["folder", "list"])
 
         assert result.exit_code == 1
         assert "API key not configured" in result.output
@@ -3370,7 +3370,7 @@ class TestCatCommand:
             "test.txt",
         )
 
-        result = runner.invoke(main, ["cat", "test.txt"])
+        result = runner.invoke(main, ["file", "cat", "test.txt"])
 
         assert result.exit_code == 0
         assert "line 1" in result.output
@@ -3395,7 +3395,7 @@ class TestCatCommand:
             "test.txt",
         )
 
-        result = runner.invoke(main, ["cat", "-n", "test.txt"])
+        result = runner.invoke(main, ["file", "cat", "-n", "test.txt"])
 
         assert result.exit_code == 0
         assert "1" in result.output
@@ -3417,7 +3417,7 @@ class TestCatCommand:
 
         mock_get_lines.return_value = (None, None)
 
-        result = runner.invoke(main, ["cat", "nonexistent.txt"])
+        result = runner.invoke(main, ["file", "cat", "nonexistent.txt"])
 
         assert result.exit_code == 1
 
@@ -3439,7 +3439,7 @@ class TestCatCommand:
             "test.txt",
         )
 
-        result = runner.invoke(main, ["--json", "cat", "test.txt"])
+        result = runner.invoke(main, ["--json", "file", "cat", "test.txt"])
 
         assert result.exit_code == 0
         assert '"filename"' in result.output
@@ -3466,7 +3466,7 @@ class TestHeadCommand:
         lines = [f"line {i}" for i in range(1, 21)]
         mock_get_lines.return_value = (lines, "test.txt")
 
-        result = runner.invoke(main, ["head", "test.txt"])
+        result = runner.invoke(main, ["--json", "file", "head", "test.txt"])
 
         assert result.exit_code == 0
         assert "line 1" in result.output
@@ -3489,7 +3489,7 @@ class TestHeadCommand:
         lines = [f"line {i}" for i in range(1, 21)]
         mock_get_lines.return_value = (lines, "test.txt")
 
-        result = runner.invoke(main, ["head", "-n", "5", "test.txt"])
+        result = runner.invoke(main, ["file", "head", "-n", "5", "test.txt"])
 
         assert result.exit_code == 0
         assert "line 5" in result.output
@@ -3523,7 +3523,7 @@ class TestHeadCommand:
 
         mock_client.get_file_content.return_value = b"Hello World!"
 
-        result = runner.invoke(main, ["head", "-c", "5", "test.txt"])
+        result = runner.invoke(main, ["file", "head", "-c", "5", "test.txt"])
 
         assert result.exit_code == 0
         assert "Hello" in result.output
@@ -3543,7 +3543,7 @@ class TestHeadCommand:
 
         mock_get_lines.return_value = (None, None)
 
-        result = runner.invoke(main, ["head", "nonexistent.txt"])
+        result = runner.invoke(main, ["file", "head", "nonexistent.txt"])
 
         assert result.exit_code == 1
 
@@ -3568,7 +3568,7 @@ class TestTailCommand:
         lines = [f"line {i}" for i in range(1, 21)]
         mock_get_lines.return_value = (lines, "test.txt")
 
-        result = runner.invoke(main, ["tail", "test.txt"])
+        result = runner.invoke(main, ["file", "tail", "test.txt"])
 
         assert result.exit_code == 0
         assert "line 11" in result.output
@@ -3591,7 +3591,7 @@ class TestTailCommand:
         lines = [f"line {i}" for i in range(1, 21)]
         mock_get_lines.return_value = (lines, "test.txt")
 
-        result = runner.invoke(main, ["tail", "-n", "3", "test.txt"])
+        result = runner.invoke(main, ["file", "tail", "-n", "3", "test.txt"])
 
         assert result.exit_code == 0
         assert "line 18" in result.output
@@ -3626,7 +3626,7 @@ class TestTailCommand:
 
         mock_client.get_file_content.return_value = b"Hello World!"
 
-        result = runner.invoke(main, ["tail", "-c", "6", "test.txt"])
+        result = runner.invoke(main, ["file", "tail", "-c", "6", "test.txt"])
 
         assert result.exit_code == 0
         assert "World!" in result.output
@@ -3646,7 +3646,7 @@ class TestTailCommand:
 
         mock_get_lines.return_value = (None, None)
 
-        result = runner.invoke(main, ["tail", "nonexistent.txt"])
+        result = runner.invoke(main, ["file", "tail", "nonexistent.txt"])
 
         assert result.exit_code == 1
 

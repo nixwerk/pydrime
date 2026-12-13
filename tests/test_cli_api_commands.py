@@ -154,6 +154,7 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
         main,
         [
             "--json",
+            "file",
             "metadata",
             "10",
             "--last-modified",
@@ -193,13 +194,13 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
     local_file.write_bytes(b"content" * 1024)
     expected_hash = hashlib.sha256(local_file.read_bytes()).hexdigest()
     api_client.check_file_hash.return_value = {"exists": True}
-    result = runner.invoke(main, ["--json", "hash-check", str(local_file)])
+    result = runner.invoke(main, ["--json", "file", "hash-check", str(local_file)])
     assert result.exit_code == 0
     api_client.check_file_hash.assert_called_once_with(expected_hash, 9)
 
     api_client.verify_file_integrity.return_value = {"valid": True}
     result = runner.invoke(
-        main, ["--json", "verify-integrity", "10", "--file", str(local_file)]
+        main, ["--json", "file", "verify-integrity", "10", "--file", str(local_file)]
     )
     assert result.exit_code == 0
     api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
@@ -207,7 +208,7 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
     api_client.verify_file_integrity.reset_mock()
     result = runner.invoke(
         main,
-        ["--json", "verify-integrity", "10", "--sha256", expected_hash],
+        ["--json", "file", "verify-integrity", "10", "--sha256", expected_hash],
     )
     assert result.exit_code == 0
     api_client.verify_file_integrity.assert_called_once_with(10, expected_hash)
@@ -216,7 +217,7 @@ def test_file_commands_and_streamed_hashes(runner, api_client, tmp_path):
 def test_extract_rejects_password_prompt_in_json_mode(runner, api_client):
     result = runner.invoke(
         main,
-        ["--json", "extract", "10", "--parent", "0", "--password"],
+        ["--json", "file", "extract", "10", "--parent", "0", "--password"],
         input="archive-secret\n",
     )
     assert result.exit_code == 1
@@ -229,13 +230,13 @@ def test_extract_rejects_password_prompt_in_json_mode(runner, api_client):
 
 def test_remaining_file_api_commands(runner, api_client):
     api_client.get_folder_count.return_value = 5
-    result = runner.invoke(main, ["--json", "folder-count", "20"])
+    result = runner.invoke(main, ["--json", "folder", "count", "20"])
     assert result.exit_code == 0
     assert '"count": 5' in result.output
     api_client.get_folder_count.assert_called_once_with(20)
 
     api_client.get_folder_path.return_value = {"path": [{"id": 20, "name": "Docs"}]}
-    result = runner.invoke(main, ["--json", "folder-path", "opaque-hash"])
+    result = runner.invoke(main, ["--json", "folder", "path", "opaque-hash"])
     assert result.exit_code == 0
     api_client.get_folder_path.assert_called_once_with("opaque-hash")
 
@@ -251,12 +252,12 @@ def test_remaining_file_api_commands(runner, api_client):
     )
 
     api_client.get_file_tags.return_value = {"data": [{"id": 2, "name": "work"}]}
-    result = runner.invoke(main, ["--json", "tags", "work"])
+    result = runner.invoke(main, ["--json", "file", "tags", "work"])
     assert result.exit_code == 0
     api_client.get_file_tags.assert_called_once_with("work")
 
     api_client.get_file_backup_history.return_value = {"data": []}
-    result = runner.invoke(main, ["--json", "backups", "10"])
+    result = runner.invoke(main, ["--json", "file", "backups", "10"])
     assert result.exit_code == 0
     api_client.get_file_backup_history.assert_called_once_with(10, 9)
 
@@ -265,6 +266,7 @@ def test_remaining_file_api_commands(runner, api_client):
         main,
         [
             "--json",
+            "file",
             "convert",
             "--url",
             "https://example.test/a",

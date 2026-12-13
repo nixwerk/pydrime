@@ -94,11 +94,13 @@ def cat(ctx: Any, identifier: str, number: bool) -> None:
     the download command instead.
 
     Examples:
-        pydrime cat readme.txt              # By name
-        pydrime cat folder/config.json      # By path
-        pydrime cat 480424796               # By numeric ID
-        pydrime cat NDgwNDI0Nzk2fA          # By hash
-        pydrime cat readme.txt -n           # With line numbers
+
+    \b
+        pydrime file cat readme.txt              # By name
+        pydrime file cat folder/config.json      # By path
+        pydrime file cat 480424796               # By numeric ID
+        pydrime file cat NDgwNDI0Nzk2fA          # By hash
+        pydrime file cat readme.txt -n           # With line numbers
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
@@ -165,10 +167,12 @@ def head(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
     Displays the first N lines (default: 10) or bytes of a cloud file.
 
     Examples:
-        pydrime head readme.txt             # First 10 lines
-        pydrime head readme.txt -n 20       # First 20 lines
-        pydrime head config.json -c 100     # First 100 bytes
-        pydrime head folder/file.txt        # By path
+
+    \b
+        pydrime file head readme.txt             # First 10 lines
+        pydrime file head readme.txt -n 20       # First 20 lines
+        pydrime file head config.json -c 100     # First 100 bytes
+        pydrime file head folder/file.txt        # By path
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
@@ -297,10 +301,12 @@ def tail(ctx: Any, identifier: str, num_lines: int, num_bytes: Optional[int]) ->
     Displays the last N lines (default: 10) or bytes of a cloud file.
 
     Examples:
-        pydrime tail readme.txt             # Last 10 lines
-        pydrime tail readme.txt -n 20       # Last 20 lines
-        pydrime tail logfile.log -c 500     # Last 500 bytes
-        pydrime tail folder/file.txt        # By path
+
+    \b
+        pydrime file tail readme.txt             # Last 10 lines
+        pydrime file tail readme.txt -n 20       # Last 20 lines
+        pydrime file tail logfile.log -c 500     # Last 500 bytes
+        pydrime file tail folder/file.txt        # By path
     """
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]

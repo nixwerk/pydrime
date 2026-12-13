@@ -11,36 +11,20 @@ from ..exceptions import DrimeAPIError
 from ..models import SchemaValidationWarning
 from ..output import OutputFormatter
 
-# Import command modules
 from .download_command import download
-from .files_api_commands import (
-    available_name,
-    backups,
-    convert,
-    cp,
-    extract,
-    file_update,
-    folder_count,
-    folder_path,
-    hash_check,
-    metadata,
-    mv,
-    restore,
-    tags,
-    verify_integrity,
-)
+from .files_api_commands import available_name, cp, file_update, mv, restore
 from .file_management_commands import mkdir, rename, rm, share
 from .info_commands import pwd, stat
 from .init_command import init
 from .list_commands import du, ls
-from .read_commands import cat, head, tail
+from .resource_commands import file, folder
 from .server_commands import server
 from .special_views_commands import recent, starred, trash
 from .sync_command import sync
 from .upload_command import upload
 from .utility_commands import cd, find_duplicates, status, usage, validate
 from .vault_commands import vault
-from .workspace_commands import folders, workspace
+from .workspace_commands import workspace
 from .workspace_api_commands import notifications, whoami
 from .security_commands import auth, capabilities, profile
 
@@ -151,10 +135,6 @@ main.add_command(pwd)
 main.add_command(ls)
 main.add_command(du)
 
-# File reading commands
-main.add_command(cat)
-main.add_command(head)
-main.add_command(tail)
 
 # Info commands
 main.add_command(stat)
@@ -164,30 +144,24 @@ main.add_command(recent)
 main.add_command(trash)
 main.add_command(starred)
 
+# Resource-specific commands
+main.add_command(file)
+main.add_command(folder)
+
 # Workspace commands
 main.add_command(workspace)
 main.add_command(whoami)
 main.add_command(notifications)
-main.add_command(folders)
 # File management commands
 main.add_command(mkdir)
 main.add_command(rename)
 main.add_command(rm)
 main.add_command(share)
 main.add_command(file_update)
-main.add_command(metadata)
 main.add_command(mv)
 main.add_command(cp)
 main.add_command(restore)
-main.add_command(hash_check)
-main.add_command(verify_integrity)
-main.add_command(extract)
-main.add_command(folder_count)
-main.add_command(folder_path)
 main.add_command(available_name)
-main.add_command(tags)
-main.add_command(backups)
-main.add_command(convert)
 
 # Upload/download/sync commands
 main.add_command(upload)

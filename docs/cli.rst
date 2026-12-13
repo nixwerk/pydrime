@@ -1132,6 +1132,11 @@ numeric IDs, and hashes.
    # Folder by name
    pydrime stat "My Documents"
 
+file
+----
+
+File-specific operations are grouped under ``pydrime file``.
+
 cat
 ~~~
 
@@ -1139,7 +1144,7 @@ Print file contents to standard output.
 
 .. code-block:: bash
 
-   pydrime cat [OPTIONS] IDENTIFIER
+   pydrime file cat [OPTIONS] IDENTIFIER
 
 **Arguments:**
 
@@ -1160,22 +1165,22 @@ For binary files, use the download command instead.
 .. code-block:: bash
 
    # By name
-   pydrime cat readme.txt
+   pydrime file cat readme.txt
 
    # By path
-   pydrime cat folder/config.json
+   pydrime file cat folder/config.json
 
    # By numeric ID
-   pydrime cat 480424796
+   pydrime file cat 480424796
 
    # By hash
-   pydrime cat NDgwNDI0Nzk2fA
+   pydrime file cat NDgwNDI0Nzk2fA
 
    # With line numbers
-   pydrime cat readme.txt -n
+   pydrime file cat readme.txt -n
 
    # Output as JSON
-   pydrime --json cat readme.txt
+   pydrime --json file cat readme.txt
 
 head
 ~~~~
@@ -1184,7 +1189,7 @@ Print first lines of a file.
 
 .. code-block:: bash
 
-   pydrime head [OPTIONS] IDENTIFIER
+   pydrime file head [OPTIONS] IDENTIFIER
 
 **Arguments:**
 
@@ -1206,16 +1211,16 @@ Similar to Unix ``head`` command.
 .. code-block:: bash
 
    # First 10 lines (default)
-   pydrime head readme.txt
+   pydrime file head readme.txt
 
    # First 20 lines
-   pydrime head readme.txt -n 20
+   pydrime file head readme.txt -n 20
 
    # First 100 bytes
-   pydrime head config.json -c 100
+   pydrime file head config.json -c 100
 
    # By path
-   pydrime head folder/file.txt
+   pydrime file head folder/file.txt
 
 tail
 ~~~~
@@ -1224,7 +1229,7 @@ Print last lines of a file.
 
 .. code-block:: bash
 
-   pydrime tail [OPTIONS] IDENTIFIER
+   pydrime file tail [OPTIONS] IDENTIFIER
 
 **Arguments:**
 
@@ -1246,25 +1251,30 @@ Similar to Unix ``tail`` command.
 .. code-block:: bash
 
    # Last 10 lines (default)
-   pydrime tail logfile.log
+   pydrime file tail logfile.log
 
    # Last 20 lines
-   pydrime tail readme.txt -n 20
+   pydrime file tail readme.txt -n 20
 
    # Last 500 bytes
-   pydrime tail logfile.log -c 500
+   pydrime file tail logfile.log -c 500
 
    # By path
-   pydrime tail folder/file.txt
+   pydrime file tail folder/file.txt
 
-folders
-~~~~~~~
+folder
+------
+
+Folder-specific operations are grouped under ``pydrime folder``.
+
+list
+~~~~
 
 List all folders in a workspace.
 
 .. code-block:: bash
 
-   pydrime folders [OPTIONS]
+   pydrime folder list [OPTIONS]
 
 **Options:**
 
@@ -1280,8 +1290,27 @@ current user in the specified workspace.
 
 .. code-block:: bash
 
-   pydrime folders
-   pydrime folders --workspace 5
+   pydrime folder list
+   pydrime folder list --workspace 5
+
+
+count
+~~~~~
+
+Show the number of entries in a folder.
+
+.. code-block:: bash
+
+   pydrime folder count FOLDER_ID
+
+path
+~~~~
+
+Show a folder path by its opaque Drime hash.
+
+.. code-block:: bash
+
+   pydrime folder path FOLDER_HASH
 
 usage
 ~~~~~
@@ -1644,26 +1673,28 @@ Workspace deletion prompts before deleting. Use ``--yes`` to skip the prompt in
 non-interactive operation. Commands with a workspace option use the configured default
 workspace when one is available.
 
-File and folder commands include:
+Use ``file`` for file-only operations and ``folder`` for folder-specific operations.
+Generic file and folder operations remain at the root:
 
 .. code-block:: bash
 
    pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
-   pydrime metadata 123 --last-modified 1760000000000
-   pydrime metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
+   pydrime file metadata 123 --last-modified 1760000000000
+   pydrime file metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
    pydrime mv report.pdf 456
    pydrime cp report.pdf 789
    pydrime restore 123 124
-   pydrime hash-check ./report.pdf --workspace 123
-   pydrime verify-integrity 123 --file ./report.pdf
-   pydrime verify-integrity 123 --sha256 SHA256_HEX
-   pydrime extract 321 --parent 0 --password
-   pydrime folder-count 456
-   pydrime folder-path FOLDER_HASH
+   pydrime file hash-check ./report.pdf --workspace 123
+   pydrime file verify-integrity 123 --file ./report.pdf
+   pydrime file verify-integrity 123 --sha256 SHA256_HEX
+   pydrime file extract 321 --parent 0 --password
+   pydrime folder count 456
+   pydrime folder path FOLDER_HASH
+   pydrime folder list
    pydrime available-name "report.pdf" --parent 456 --workspace 123
-   pydrime tags report
-   pydrime backups 123 --workspace 123
-   pydrime convert --url SOURCE_URL --filename report.docx --format pdf
+   pydrime file tags report
+   pydrime file backups 123 --workspace 123
+   pydrime file convert --url SOURCE_URL --filename report.docx --format pdf
 
 ``mv`` takes one or more source entries followed by the destination folder. ``cp``
 can take an optional destination as its final argument. ``verify-integrity``

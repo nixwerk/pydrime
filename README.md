@@ -417,26 +417,47 @@ pydrime whoami
 pydrime notifications --per-page 20 --page 1
 ```
 
+### Folder Operations
+
+```bash
+pydrime folder list
+pydrime folder list --workspace 5
+pydrime folder count 456
+pydrime folder path FOLDER_HASH
+```
+
+### File Operations
+
+```bash
+pydrime file cat readme.txt
+pydrime file head report.txt
+pydrime file tail report.txt
+pydrime file metadata 123 --last-modified 1760000000000
+pydrime file metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
+pydrime file hash-check ./report.pdf
+pydrime file verify-integrity 123 --file ./report.pdf
+pydrime file verify-integrity 123 --sha256 SHA256_HEX
+pydrime file extract 321 --parent 0 --password
+pydrime file tags report
+pydrime file backups 123
+pydrime file convert --url SOURCE_URL --filename report.docx --format pdf
+```
+
 ### File and Folder Operations
 
 ```bash
 pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
-pydrime metadata 123 --last-modified 1760000000000
-pydrime metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
+pydrime ls
+pydrime stat report.pdf
 pydrime mv report.pdf 456
 pydrime cp report.pdf 789
 pydrime restore 123 124
-pydrime hash-check ./report.pdf
-pydrime verify-integrity 123 --file ./report.pdf
-pydrime verify-integrity 123 --sha256 SHA256_HEX
-pydrime extract 321 --parent 0 --password
-pydrime folder-count 456
-pydrime folder-path FOLDER_HASH
 pydrime available-name "report.pdf" --parent 456 --workspace 123
-pydrime tags report
-pydrime backups 123
-pydrime convert --url SOURCE_URL --filename report.docx --format pdf
+pydrime rm some-entry
 ```
+
+Global options stay before the resource group, for example
+`pydrime --json file head report.txt` or `pydrime --json folder count 456`.
 
 For `mv`, the final argument is the destination folder. `cp` accepts an optional final
 destination folder. `hash-check` computes a SHA-256 digest from a local file, and
@@ -445,6 +466,12 @@ option prompts with hidden input. Do not put archive passwords in command-line
 arguments. Destructive `rm` and workspace deletion prompt for confirmation; use `--yes`
 for non-interactive operation. Use `pydrime rm --empty-trash --yes` to permanently empty
 the trash.
+
+Drime's `hash` is an opaque provider identifier used for downloads, not a content
+digest. `file_hash` is a separate content hash when supplied by Drime. The sync adapter
+maps the opaque value to syncengine's `download_id` and keeps content hash metadata
+separate. The adapter does not advertise verified content-hash capability until the
+listing behavior is verified end to end.
 
 Drime's `hash` is an opaque provider identifier used for downloads, not a content
 digest. `file_hash` is a separate content hash when supplied by Drime. The sync adapter
