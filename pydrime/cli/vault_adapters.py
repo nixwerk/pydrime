@@ -575,12 +575,8 @@ class _VaultClientAdapter:
 
             return output_path
 
-        except Exception as e:
-            logger.exception(
-                "download_file failed for hash %s: %s",
-                download_id,
-                e,
-            )
+        except Exception:
+            logger.exception("download_file failed for hash %s", download_id)
             raise
         finally:
             # Clean up temporary file
