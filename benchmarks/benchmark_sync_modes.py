@@ -317,19 +317,19 @@ def cleanup_test_folder(remote_folder: str, base_dir: Path) -> None:
         try:
             shutil.rmtree(base_dir)
             print(f"   [OK] Deleted local directory: {base_dir}")
-        except Exception as e:
+        except OSError as e:
             print(f"   [WARN] Failed to delete local directory: {e}")
 
     # Delete remote folder permanently using --yes to skip confirmation
     # Use folder name without leading slash
     try:
         cmd = ["pydrime", "--verbose", "rm", remote_folder, "--no-trash", "--yes"]
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if result.returncode == 0:
             print(f"   [OK] Deleted remote folder: {remote_folder}")
         else:
             print(f"   [WARN] Failed to delete remote folder: {result.stderr.strip()}")
-    except Exception as e:
+    except OSError as e:
         print(f"   [WARN] Failed to delete remote folder: {e}")
 
 

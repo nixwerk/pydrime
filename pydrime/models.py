@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 from .utils import format_size as _format_size
 from .utils import parse_iso_timestamp as _parse_iso_timestamp
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 class SchemaValidationWarning:
     """Track schema validation warnings."""
 
-    warnings: list[str] = []
+    warnings: ClassVar[list[str]] = []
     enabled: bool = False  # Validation is disabled by default
 
     @classmethod
@@ -157,7 +157,7 @@ class Role:
     workspace_id: int | None = None
 
     # Expected fields for validation
-    _EXPECTED_FIELDS = {
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {
         "id",
         "name",
         "default",
@@ -211,7 +211,7 @@ class Product:
     free: bool = False
     hidden: bool = False
 
-    _EXPECTED_FIELDS = {
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {
         "id",
         "name",
         "uuid",
@@ -279,7 +279,7 @@ class Subscription:
     renews_at: str | None = None
     product: Product | None = None
 
-    _EXPECTED_FIELDS = {
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {
         "id",
         "user_id",
         "price_id",
@@ -376,7 +376,7 @@ class Permission:
     name: str
     restrictions: list[PermissionRestriction] = field(default_factory=list)
 
-    _EXPECTED_FIELDS = {"id", "name", "restrictions"}
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {"id", "name", "restrictions"}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Permission:
@@ -426,7 +426,7 @@ class User:
     subscriptions: list[Subscription] = field(default_factory=list)
     permissions: list[Permission] = field(default_factory=list)
 
-    _EXPECTED_FIELDS = {
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {
         "id",
         "email",
         "created_at",
@@ -796,7 +796,7 @@ class FileEntry:
     client_last_modified: int | None = None
     captured_at: str | None = None
 
-    _EXPECTED_FIELDS = {
+    _EXPECTED_FIELDS: ClassVar[set[str]] = {
         "id",
         "name",
         "file_name",
