@@ -84,8 +84,6 @@ class DrimeConfigError(DrimeAPIError):
     - Configuration file is invalid
     """
 
-    pass
-
 
 class DrimeAuthenticationError(DrimeAPIError):
     """Exception raised for authentication failures.
@@ -95,8 +93,6 @@ class DrimeAuthenticationError(DrimeAPIError):
     - Server returns HTML instead of JSON (indicates auth failure)
     """
 
-    pass
-
 
 class DrimePermissionError(DrimeAPIError):
     """Exception raised for permission/authorization errors.
@@ -104,8 +100,6 @@ class DrimePermissionError(DrimeAPIError):
     Raised when:
     - User lacks permissions for requested operation (HTTP 403)
     """
-
-    pass
 
 
 class DrimeValidationError(DrimeAPIError):
@@ -139,8 +133,6 @@ class DrimeNotFoundError(DrimeAPIError):
     - Requested file/folder doesn't exist (HTTP 404)
     """
 
-    pass
-
 
 class DrimeRateLimitError(DrimeAPIError):
     """Exception raised when rate limit is exceeded.
@@ -148,8 +140,6 @@ class DrimeRateLimitError(DrimeAPIError):
     Raised when:
     - Too many requests in a short time period (HTTP 429)
     """
-
-    pass
 
 
 class DrimeNetworkError(DrimeAPIError):
@@ -167,8 +157,6 @@ class DrimeNetworkError(DrimeAPIError):
     - Certificate verification failures
     - TLS version mismatches
     """
-
-    pass
 
 
 class DrimeSSLError(DrimeNetworkError):
@@ -189,8 +177,6 @@ class DrimeSSLError(DrimeNetworkError):
     - Proxy stripping SSL connections
     """
 
-    pass
-
 
 class DrimeUploadError(DrimeAPIError):
     """Exception raised for file upload errors.
@@ -201,8 +187,6 @@ class DrimeUploadError(DrimeAPIError):
     - Upload completion fails
     """
 
-    pass
-
 
 class DrimeDownloadError(DrimeAPIError):
     """Exception raised for file download errors.
@@ -211,8 +195,6 @@ class DrimeDownloadError(DrimeAPIError):
     - Download request fails
     - File write fails during download
     """
-
-    pass
 
 
 class DrimeInvalidResponseError(DrimeAPIError):
@@ -223,8 +205,6 @@ class DrimeInvalidResponseError(DrimeAPIError):
     - Response has unexpected content type
     - Response structure doesn't match expected format
     """
-
-    pass
 
 
 class DrimeFileNotFoundError(DrimeAPIError):

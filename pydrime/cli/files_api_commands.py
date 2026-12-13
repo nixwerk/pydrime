@@ -286,7 +286,7 @@ def extract(
         _handle_error(ctx, out, exc)
 
 
-@click.command(name="folder-count")
+@click.command(name="count")
 @click.argument("folder_id", type=int)
 @click.pass_context
 def folder_count(ctx: Any, folder_id: int) -> None:
@@ -302,7 +302,7 @@ def folder_count(ctx: Any, folder_id: int) -> None:
         _handle_error(ctx, out, exc)
 
 
-@click.command(name="folder-path")
+@click.command(name="path")
 @click.argument("folder_hash")
 @click.pass_context
 def folder_path(ctx: Any, folder_hash: str) -> None:

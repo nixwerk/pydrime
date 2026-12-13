@@ -32,13 +32,9 @@ VAULT_CHECK_PLAINTEXT = b"vault-unlock"
 class VaultCryptoError(DrimeAPIError):
     """Error during vault encryption/decryption operations."""
 
-    pass
-
 
 class VaultPasswordError(VaultCryptoError):
     """Invalid vault password."""
-
-    pass
 
 
 @dataclass

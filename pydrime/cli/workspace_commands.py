@@ -534,7 +534,7 @@ def workspace_stats(ctx: Any, workspace_target: str | None) -> None:
     out.output_table([data], list(data))
 
 
-@click.command()
+@click.command(name="list")
 @click.option(
     "--workspace",
     "-w",

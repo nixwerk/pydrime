@@ -394,8 +394,8 @@ def test_nfc_nfd_folder_handling(client: DrimeClient, workspace_id: int) -> dict
     nfd_path = f"{base_path}/folder_{nfd_char}/file.txt"
 
     print_info("Unicode analysis:")
-    print_info(f"  NFC: {repr(nfc_char)} - bytes: {nfc_char.encode('utf-8').hex()}")
-    print_info(f"  NFD: {repr(nfd_char)} - bytes: {nfd_char.encode('utf-8').hex()}")
+    print_info(f"  NFC: {nfc_char!r} - bytes: {nfc_char.encode('utf-8').hex()}")
+    print_info(f"  NFD: {nfd_char!r} - bytes: {nfd_char.encode('utf-8').hex()}")
     print_info(f"  NFC == NFD: {nfc_char == nfd_char}")
     print_info(
         f"  normalize(NFC, NFD) == NFC: "
@@ -405,7 +405,7 @@ def test_nfc_nfd_folder_handling(client: DrimeClient, workspace_id: int) -> dict
     # Upload NFC version first
     temp_file1 = create_test_file(content=b"NFC folder content")
 
-    print_info(f"\nStep 1: Upload to NFC folder: {repr(nfc_path)}")
+    print_info(f"\nStep 1: Upload to NFC folder: {nfc_path!r}")
     file_id1 = None
     try:
         result = client.upload_file(
@@ -426,7 +426,7 @@ def test_nfc_nfd_folder_handling(client: DrimeClient, workspace_id: int) -> dict
     # Now check if NFD path is considered duplicate
     temp_file2 = create_test_file(content=b"NFD folder content")
 
-    print_info(f"\nStep 2: Check duplicates for NFD folder: {repr(nfd_path)}")
+    print_info(f"\nStep 2: Check duplicates for NFD folder: {nfd_path!r}")
 
     out = OutputFormatter(json_output=False, quiet=True)
     handler = DuplicateHandler(

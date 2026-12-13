@@ -598,9 +598,9 @@ def test_list_after_upload(client: DrimeClient, workspace_id: int) -> dict:
                 name = entry.get("name", "")
                 entry_type = entry.get("type", "")
                 print(f"    - '{name}' ({entry_type})")
-                print(f"      repr: {repr(name)}")
-                print(f"      NFC: {repr(unicodedata.normalize('NFC', name))}")
-                print(f"      NFD: {repr(unicodedata.normalize('NFD', name))}")
+                print(f"      repr: {name!r}")
+                print(f"      NFC: {unicodedata.normalize('NFC', name)!r}")
+                print(f"      NFD: {unicodedata.normalize('NFD', name)!r}")
         except Exception as e:
             print_warning(f"  Could not list parent {parent_id}: {e}")
 

@@ -33,7 +33,6 @@ def server(ctx: Any) -> None:
         pydrime server webdav                    # Start WebDAV server on :8080
         pydrime server webdav --readonly         # Read-only WebDAV mount
     """
-    pass
 
 
 @server.command()

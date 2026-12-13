@@ -6,7 +6,7 @@ This page documents all available PyDrime CLI commands.
 Global Options
 --------------
 
-These options can be used with any command:
+Global options can be used with any command. Place them before the command name:
 
 .. code-block:: bash
 
@@ -14,13 +14,16 @@ These options can be used with any command:
 
 Options:
 
-* ``-k, --api-key TEXT`` - Drime Cloud API key
+* ``-k, --token, --api-key TEXT`` - Personal access token (legacy ``--api-key`` alias supported)
+* ``--profile TEXT`` - Named execution profile
+* ``--load-dotenv FILE`` - Explicitly load credentials from a dotenv file (unlocked profiles only)
 * ``-q, --quiet`` - Suppress non-essential output
 * ``--json`` - Output in JSON format
-* ``-v, --verbose`` - Enable verbose/debug logging output
 * ``--validate-schema`` - Enable API schema validation warnings (for debugging)
-* ``--version`` - Show version and exit
-* ``--help`` - Show help message
+* ``--log-level [error|warning|info|debug|api]`` - Log level (enables logging to console, or file if ``--log-file`` is set)
+* ``--log-file PATH`` - Log to file (default: ``~/.config/pydrime/logs/pydrime.log``)
+* ``--version`` - Show the version and exit
+* ``--help`` - Show this message and exit
 
 Commands
 --------
@@ -1132,13 +1135,29 @@ numeric IDs, and hashes.
    # Folder by name
    pydrime stat "My Documents"
 
+.. _file-commands:
+
 file
-----
+~~~~
 
 File-specific operations are grouped under ``pydrime file``.
 
+.. note::
+
+   Global options such as ``--token``/``--api-key``, ``--profile``,
+   ``--load-dotenv``, ``--json``, and ``--quiet`` must appear before the
+   resource group. For example:
+
+   .. code-block:: bash
+
+      pydrime --json file head report.txt
+      pydrime --profile backup folder list
+
+   ``--json`` selects JSON output for commands that return structured data.
+   File read commands also support JSON output.
+
 cat
-~~~
+^^^
 
 Print file contents to standard output.
 
@@ -1148,44 +1167,26 @@ Print file contents to standard output.
 
 **Arguments:**
 
-* ``IDENTIFIER`` - File path, name, hash, or numeric ID
+* ``IDENTIFIER`` - File path, name, opaque hash, or numeric ID
 
 **Options:**
 
 * ``-n, --number`` - Number all output lines
-* ``-k, --api-key TEXT`` - Drime Cloud API key
 
-**Description:**
+Relative paths resolve from the current folder in the configured workspace.
+Binary files should be downloaded rather than printed. JSON output contains the
+filename and lines.
 
-Displays the entire contents of a cloud file. Similar to Unix ``cat`` command.
-For binary files, use the download command instead.
-
-**Examples:**
+**Example:**
 
 .. code-block:: bash
 
-   # By name
    pydrime file cat readme.txt
 
-   # By path
-   pydrime file cat folder/config.json
-
-   # By numeric ID
-   pydrime file cat 480424796
-
-   # By hash
-   pydrime file cat NDgwNDI0Nzk2fA
-
-   # With line numbers
-   pydrime file cat readme.txt -n
-
-   # Output as JSON
-   pydrime --json file cat readme.txt
-
 head
-~~~~
+^^^^
 
-Print first lines of a file.
+Print the first lines or bytes of a file.
 
 .. code-block:: bash
 
@@ -1193,39 +1194,27 @@ Print first lines of a file.
 
 **Arguments:**
 
-* ``IDENTIFIER`` - File path, name, hash, or numeric ID
+* ``IDENTIFIER`` - File path, name, opaque hash, or numeric ID
 
 **Options:**
 
 * ``-n, --lines INTEGER`` - Number of lines to show (default: 10)
-* ``-c, --bytes INTEGER`` - Number of bytes to show (overrides -n)
-* ``-k, --api-key TEXT`` - Drime Cloud API key
+* ``-c, --bytes INTEGER`` - Number of bytes to show (overrides ``--lines``)
 
-**Description:**
+Relative paths resolve from the current folder in the configured workspace.
+JSON output returns the filename and content. In byte mode, non-UTF-8 content
+is base64 encoded in JSON.
 
-Displays the first N lines (default: 10) or bytes of a cloud file.
-Similar to Unix ``head`` command.
-
-**Examples:**
+**Example:**
 
 .. code-block:: bash
 
-   # First 10 lines (default)
-   pydrime file head readme.txt
-
-   # First 20 lines
-   pydrime file head readme.txt -n 20
-
-   # First 100 bytes
-   pydrime file head config.json -c 100
-
-   # By path
-   pydrime file head folder/file.txt
+   pydrime --json file head report.txt --lines 20
 
 tail
-~~~~
+^^^^
 
-Print last lines of a file.
+Print the last lines or bytes of a file.
 
 .. code-block:: bash
 
@@ -1233,42 +1222,225 @@ Print last lines of a file.
 
 **Arguments:**
 
-* ``IDENTIFIER`` - File path, name, hash, or numeric ID
+* ``IDENTIFIER`` - File path, name, opaque hash, or numeric ID
 
 **Options:**
 
 * ``-n, --lines INTEGER`` - Number of lines to show (default: 10)
-* ``-c, --bytes INTEGER`` - Number of bytes to show (overrides -n)
-* ``-k, --api-key TEXT`` - Drime Cloud API key
+* ``-c, --bytes INTEGER`` - Number of bytes to show (overrides ``--lines``)
 
-**Description:**
+Relative paths resolve from the current folder in the configured workspace.
+JSON output returns the filename and content. In byte mode, non-UTF-8 content
+is base64 encoded in JSON.
 
-Displays the last N lines (default: 10) or bytes of a cloud file.
-Similar to Unix ``tail`` command.
-
-**Examples:**
+**Example:**
 
 .. code-block:: bash
 
-   # Last 10 lines (default)
-   pydrime file tail logfile.log
+   pydrime file tail logfile.log --bytes 500
 
-   # Last 20 lines
-   pydrime file tail readme.txt -n 20
+hash-check
+^^^^^^^^^^
 
-   # Last 500 bytes
-   pydrime file tail logfile.log -c 500
+Check whether a local file's SHA-256 digest exists in Drime.
 
-   # By path
-   pydrime file tail folder/file.txt
+.. code-block:: bash
+
+   pydrime file hash-check [OPTIONS] PATH
+
+**Arguments:**
+
+* ``PATH`` - Existing local file to hash
+
+**Options:**
+
+* ``--workspace INTEGER`` - Workspace ID (defaults to the configured workspace)
+
+The command computes SHA-256 locally and checks for a matching remote file in
+the selected workspace. Use root-level ``--json`` for structured output.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime --json file hash-check ./report.pdf --workspace 123
+
+verify-integrity
+^^^^^^^^^^^^^^^^
+
+Verify a remote entry using a local file or an expected SHA-256 digest.
+
+.. code-block:: bash
+
+   pydrime file verify-integrity [OPTIONS] ENTRY_ID
+
+**Arguments:**
+
+* ``ENTRY_ID`` - Numeric Drime file entry ID
+
+**Options:**
+
+* ``--file FILE`` - Existing local file whose SHA-256 digest is compared
+* ``--sha256 TEXT`` - Expected SHA-256 digest
+
+Provide exactly one of ``--file`` or ``--sha256``. Drime's opaque ``hash``
+identifier is not a content digest. Use root-level ``--json`` for structured
+results.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime --json file verify-integrity 123 --file ./report.pdf
+
+metadata
+^^^^^^^^
+
+Set file modification time, EXIF data, or Live Photo metadata.
+
+.. code-block:: bash
+
+   pydrime file metadata [OPTIONS] ENTRY_ID
+
+**Arguments:**
+
+* ``ENTRY_ID`` - Numeric Drime file entry ID
+
+**Options:**
+
+* ``--last-modified INTEGER`` - Original modification time in epoch milliseconds
+* ``--exif-json TEXT`` - EXIF metadata as a JSON object
+* ``--live-photo-cid TEXT`` - Live Photo content identifier
+
+Provide one or more metadata options. The EXIF value must be a JSON object.
+Use root-level ``--json`` for the result.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime file metadata 123 --last-modified 1760000000000
+
+tags
+^^^^
+
+List file tags, optionally filtered by query text.
+
+.. code-block:: bash
+
+   pydrime file tags [OPTIONS] [QUERY]
+
+**Arguments:**
+
+* ``QUERY`` - Optional text used to filter the listed tags
+
+No command-specific options are available. Use root-level ``--json`` for
+structured output.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime --json file tags report
+
+backups
+^^^^^^^
+
+Show backup history for a file.
+
+.. code-block:: bash
+
+   pydrime file backups [OPTIONS] FILE_ID
+
+**Arguments:**
+
+* ``FILE_ID`` - Numeric Drime file ID
+
+**Options:**
+
+* ``--workspace INTEGER`` - Workspace ID (defaults to the configured workspace)
+
+Use root-level ``--json`` for structured output.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime file backups 123 --workspace 123
+
+convert
+^^^^^^^
+
+Convert a remote file to another format.
+
+.. code-block:: bash
+
+   pydrime file convert [OPTIONS]
+
+**Options:**
+
+* ``--url TEXT`` - Source file URL (required)
+* ``--filename TEXT`` - Original filename (required)
+* ``--format TEXT`` - Requested output format (required)
+* ``--workspace INTEGER`` - Workspace ID (defaults to the configured workspace)
+
+Use root-level ``--json`` for structured output.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime file convert --url SOURCE_URL --filename report.docx --format pdf
+
+extract
+^^^^^^^
+
+Extract an archive into a folder.
+
+.. code-block:: bash
+
+   pydrime file extract [OPTIONS] ENTRY_ID
+
+**Arguments:**
+
+* ``ENTRY_ID`` - Numeric Drime archive entry ID
+
+**Options:**
+
+* ``--parent INTEGER`` - Destination folder ID, required; use ``0`` for the workspace root
+* ``--workspace INTEGER`` - Workspace ID (defaults to the configured workspace)
+* ``--password`` - Prompt securely for the archive password
+
+When the archive is password-protected, ``--password`` prompts for hidden input.
+Do not pass a password as a command-line value. Use root-level ``--json`` for
+the extraction result.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime file extract 321 --parent 0 --password
+
+.. _folder-commands:
 
 folder
-------
+~~~~~~
 
 Folder-specific operations are grouped under ``pydrime folder``.
 
+.. note::
+
+   Global options such as ``--token``/``--api-key``, ``--profile``,
+   ``--load-dotenv``, ``--json``, and ``--quiet`` must appear before the
+   resource group. For example:
+
+   .. code-block:: bash
+
+      pydrime --json folder list
+      pydrime --profile backup folder list
+
 list
-~~~~
+^^^^
 
 List all folders in a workspace.
 
@@ -1278,24 +1450,19 @@ List all folders in a workspace.
 
 **Options:**
 
-* ``-w, --workspace INTEGER`` - Workspace ID (default: 0 for personal workspace)
-* ``-k, --api-key TEXT`` - Drime Cloud API key
+* ``-w, --workspace INTEGER`` - Workspace ID (defaults to the configured workspace)
 
-**Description:**
-
-Shows folder ID, name, parent ID, and path for all folders accessible to the
-current user in the specified workspace.
+When omitted, the configured workspace is used, or the personal workspace if
+none is configured. JSON output contains the folder listing.
 
 **Example:**
 
 .. code-block:: bash
 
-   pydrime folder list
-   pydrime folder list --workspace 5
-
+   pydrime --json folder list --workspace 5
 
 count
-~~~~~
+^^^^^
 
 Show the number of entries in a folder.
 
@@ -1303,10 +1470,36 @@ Show the number of entries in a folder.
 
    pydrime folder count FOLDER_ID
 
+**Arguments:**
+
+* ``FOLDER_ID`` - Numeric Drime folder ID
+
+No command-specific options are available. JSON output returns an object with
+the ``count`` field.
+
+**Example:**
+
+.. code-block:: bash
+
+   pydrime --json folder count 20
+
 path
-~~~~
+^^^^
 
 Show a folder path by its opaque Drime hash.
+
+.. code-block:: bash
+
+   pydrime folder path FOLDER_HASH
+
+**Arguments:**
+
+* ``FOLDER_HASH`` - Opaque Drime folder hash
+
+No command-specific options are available. Use root-level ``--json`` for
+structured output.
+
+**Example:**
 
 .. code-block:: bash
 
@@ -1650,8 +1843,8 @@ By default, files are moved to trash. Use ``--no-trash`` to delete permanently.
 
    See their respective documentation for usage instructions.
 
-User, Workspace, and File API Commands
----------------------------------------
+User and Workspace API Commands
+--------------------------------
 
 Use the user and workspace commands to inspect the authenticated account, manage
 workspaces, and page through notifications:
@@ -1673,38 +1866,17 @@ Workspace deletion prompts before deleting. Use ``--yes`` to skip the prompt in
 non-interactive operation. Commands with a workspace option use the configured default
 workspace when one is available.
 
-Use ``file`` for file-only operations and ``folder`` for folder-specific operations.
-Generic file and folder operations remain at the root:
+File-specific operations are documented in :ref:`file command group <file-commands>`, and
+folder-specific operations are documented in :ref:`folder command group <folder-commands>`. Operations
+that work across file and folder entries remain at the root:
 
 .. code-block:: bash
 
    pydrime file-update 123 --name "report.pdf" --description "Quarterly report"
-   pydrime file metadata 123 --last-modified 1760000000000
-   pydrime file metadata 123 --exif-json '{"camera": "Example"}' --live-photo-cid CID
    pydrime mv report.pdf 456
    pydrime cp report.pdf 789
    pydrime restore 123 124
-   pydrime file hash-check ./report.pdf --workspace 123
-   pydrime file verify-integrity 123 --file ./report.pdf
-   pydrime file verify-integrity 123 --sha256 SHA256_HEX
-   pydrime file extract 321 --parent 0 --password
-   pydrime folder count 456
-   pydrime folder path FOLDER_HASH
-   pydrime folder list
    pydrime available-name "report.pdf" --parent 456 --workspace 123
-   pydrime file tags report
-   pydrime file backups 123 --workspace 123
-   pydrime file convert --url SOURCE_URL --filename report.docx --format pdf
 
-``mv`` takes one or more source entries followed by the destination folder. ``cp``
-can take an optional destination as its final argument. ``verify-integrity``
-requires exactly one of ``--file`` or ``--sha256``. ``extract --password`` prompts
-for an archive password using hidden input. Do not pass archive passwords as
-command-line values.
-
-``hash-check`` computes SHA-256 from the local file. ``verify-integrity`` compares
-a file entry with a SHA-256 digest. Drime's ``hash`` is an opaque download
-identifier, not a content digest. ``file_hash`` is separate content metadata when
-Drime supplies it. The sync adapter maps the opaque value to syncengine's
-``download_id`` and does not advertise verified content-hash capability until the
-listing behavior is verified end to end.
+``mv`` takes one or more source entries followed by the destination folder.
+``cp`` can take an optional destination as its final argument.

@@ -25,9 +25,9 @@ from .utils import (
 )
 
 __all__ = [
-    "DrimeClient",
     "DrimeAPIError",
     "DrimeAuthenticationError",
+    "DrimeClient",
     "DrimeConfigError",
     "DrimeDownloadError",
     "DrimeFileNotFoundError",

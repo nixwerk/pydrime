@@ -37,7 +37,7 @@ from .api_command_helpers import resolve_workspace_id
     "--page-size", type=int, default=50, help="Number of items per page (default: 50)"
 )
 @click.pass_context
-def ls(  # noqa: C901
+def ls(
     ctx: Any,
     parent_identifier: Optional[str],
     deleted: bool,

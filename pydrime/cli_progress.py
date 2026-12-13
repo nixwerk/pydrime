@@ -378,7 +378,6 @@ class SimpleTextProgressDisplay:
         exc_tb: Any,
     ) -> None:
         """Exit context manager."""
-        pass
 
 
 def run_sync_with_progress(

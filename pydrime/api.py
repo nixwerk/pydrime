@@ -1033,9 +1033,7 @@ class DrimeClient(SharingMixin):
         )
         if "vault" in path:
             action = Action.VAULT
-        elif global_file_view:
-            action = Action.GLOBAL_VIEW
-        elif path in {"/user/space-usage", "/workspace_files"}:
+        elif global_file_view or path in {"/user/space-usage", "/workspace_files"}:
             action = Action.GLOBAL_VIEW
         elif path.startswith("/workspace") and method != "GET":
             action = Action.WORKSPACE_ADMIN

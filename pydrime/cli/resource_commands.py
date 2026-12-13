@@ -39,6 +39,6 @@ def folder() -> None:
     """Folder-specific Drime operations."""
 
 
-folder.add_command(folders, name="list")
-folder.add_command(folder_count, name="count")
-folder.add_command(folder_path, name="path")
+folder.add_command(folders)
+folder.add_command(folder_count)
+folder.add_command(folder_path)

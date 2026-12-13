@@ -307,7 +307,7 @@ class Subscription:
         _check_unexpected_fields(data, cls._EXPECTED_FIELDS, "Subscription")
 
         product = None
-        if "product" in data and data["product"]:
+        if data.get("product"):
             product = Product.from_dict(data["product"])
 
         return cls(
@@ -841,7 +841,7 @@ class FileEntry:
         users = [FileEntryUser.from_dict(u) for u in data.get("users", [])]
         tags = [FileEntryTag.from_dict(t) for t in data.get("tags", [])]
         permissions = None
-        if "permissions" in data and data["permissions"]:
+        if data.get("permissions"):
             permissions = FileEntryPermissions.from_dict(data["permissions"])
 
         return cls(

@@ -243,7 +243,7 @@ def usage(ctx: Any, workspace: Optional[int]) -> None:
 @click.pass_context
 def validate(
     ctx: Any, path: str, remote_path: Optional[str], workspace: Optional[int]
-) -> None:  # noqa: C901
+) -> None:
     """Validate that local files/folders are uploaded with correct size.
 
     PATH: Local file or directory to validate

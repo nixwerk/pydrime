@@ -433,13 +433,14 @@ def test_kopia_example(base_dir: Path) -> bool:
     # Verify excludes
     unexpected = []
     for p in paths:
-        if p.endswith(".dat"):
-            unexpected.append(p)
-        elif p == "tmp.db" or p.endswith("/tmp.db"):
-            unexpected.append(p)
-        elif p.startswith("logs/"):
-            unexpected.append(p)
-        elif "/cache/" in p or p.startswith("cache/"):
+        if (
+            p.endswith(".dat")
+            or p == "tmp.db"
+            or p.endswith("/tmp.db")
+            or p.startswith("logs/")
+            or "/cache/" in p
+            or p.startswith("cache/")
+        ):
             unexpected.append(p)
 
     if unexpected:
