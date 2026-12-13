@@ -1,5 +1,7 @@
 """Data models for Drime API responses."""
 
+from __future__ import annotations
+
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -169,7 +171,7 @@ class Role:
     }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Role":
+    def from_dict(cls, data: dict[str, Any]) -> Role:
         """Create a Role from a dictionary with validation."""
         # Validate schema
         _validate_field(data, "id", int, "Role", required=True)
@@ -225,7 +227,7 @@ class Product:
     }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Product":
+    def from_dict(cls, data: dict[str, Any]) -> Product:
         """Create a Product from a dictionary with validation."""
         _validate_field(data, "id", int, "Product", required=True)
         _validate_field(data, "name", str, "Product", required=True)
@@ -300,7 +302,7 @@ class Subscription:
     }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Subscription":
+    def from_dict(cls, data: dict[str, Any]) -> Subscription:
         """Create a Subscription from a dictionary with validation."""
         _validate_field(data, "id", int, "Subscription", required=True)
         _validate_field(data, "active", bool, "Subscription", required=True)
@@ -361,7 +363,7 @@ class PermissionRestriction:
     value: Any
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PermissionRestriction":
+    def from_dict(cls, data: dict[str, Any]) -> PermissionRestriction:
         """Create a PermissionRestriction from a dictionary."""
         return cls(name=data.get("name", ""), value=data.get("value"))
 
@@ -377,7 +379,7 @@ class Permission:
     _EXPECTED_FIELDS = {"id", "name", "restrictions"}
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Permission":
+    def from_dict(cls, data: dict[str, Any]) -> Permission:
         """Create a Permission from a dictionary with validation."""
         _validate_field(data, "id", int, "Permission", required=True)
         _validate_field(data, "name", str, "Permission", required=True)
@@ -456,7 +458,7 @@ class User:
     }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "User":
+    def from_dict(cls, data: dict[str, Any]) -> User:
         """Create a User from a dictionary with validation."""
         _validate_field(data, "id", int, "User", required=True)
         _validate_field(data, "email", str, "User", required=True)
@@ -557,7 +559,7 @@ class UserStatus:
     raw_data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def from_api_response(cls, data: dict[str, Any]) -> "UserStatus":
+    def from_api_response(cls, data: dict[str, Any]) -> UserStatus:
         """Create a UserStatus from the API response."""
         user_data = data.get("user", {})
         user = User.from_dict(user_data)
@@ -701,7 +703,7 @@ class FileEntryUser:
     avatar: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FileEntryUser":
+    def from_dict(cls, data: dict[str, Any]) -> FileEntryUser:
         """Create a FileEntryUser from a dictionary."""
         return cls(
             id=data.get("id", 0),
@@ -725,7 +727,7 @@ class FileEntryTag:
     type: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FileEntryTag":
+    def from_dict(cls, data: dict[str, Any]) -> FileEntryTag:
         """Create a FileEntryTag from a dictionary."""
         return cls(
             id=data.get("id", 0),
@@ -745,7 +747,7 @@ class FileEntryPermissions:
     delete: bool = False
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FileEntryPermissions":
+    def from_dict(cls, data: dict[str, Any]) -> FileEntryPermissions:
         """Create FileEntryPermissions from a dictionary."""
         return cls(
             view=data.get("view", True),
@@ -826,7 +828,7 @@ class FileEntry:
     }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "FileEntry":
+    def from_dict(cls, data: dict[str, Any]) -> FileEntry:
         """Create a FileEntry from a dictionary with validation."""
         _validate_field(data, "id", int, "FileEntry", required=True)
         _validate_field(data, "name", str, "FileEntry", required=True)
@@ -936,7 +938,7 @@ class FileEntriesResult:
     pagination: dict[str, Any] | None = None
 
     @classmethod
-    def from_api_response(cls, data: dict[str, Any]) -> "FileEntriesResult":
+    def from_api_response(cls, data: dict[str, Any]) -> FileEntriesResult:
         """Create FileEntriesResult from API response.
 
         Args:
@@ -1055,7 +1057,7 @@ class FileEntriesResult:
         """
         return [entry.display_name for entry in self.entries]
 
-    def filter_by_type(self, entry_type: str) -> "FileEntriesResult":
+    def filter_by_type(self, entry_type: str) -> FileEntriesResult:
         """Filter entries by type.
 
         Args:
@@ -1069,7 +1071,7 @@ class FileEntriesResult:
             entries=filtered, raw_data=self.raw_data, pagination=self.pagination
         )
 
-    def filter_deleted(self, include_deleted: bool = True) -> "FileEntriesResult":
+    def filter_deleted(self, include_deleted: bool = True) -> FileEntriesResult:
         """Filter entries by deleted status.
 
         Args:
@@ -1088,7 +1090,7 @@ class FileEntriesResult:
             entries=filtered, raw_data=self.raw_data, pagination=self.pagination
         )
 
-    def sort_by(self, key: str = "name", reverse: bool = False) -> "FileEntriesResult":
+    def sort_by(self, key: str = "name", reverse: bool = False) -> FileEntriesResult:
         """Sort entries by a specified key.
 
         Args:

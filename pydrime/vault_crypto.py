@@ -7,6 +7,8 @@ This module provides client-side encryption for the Drime vault using:
 The encryption scheme is compatible with the web client's JavaScript implementation.
 """
 
+from __future__ import annotations
+
 import base64
 import secrets
 from dataclasses import dataclass

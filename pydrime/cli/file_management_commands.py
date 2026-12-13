@@ -1,5 +1,7 @@
 """File management commands (mkdir, rename, rm, share)."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click
@@ -382,9 +384,8 @@ def share(
         if out.json_output:
             out.output_json({"links": results, "errors": errors})
         else:
-            if results and not out.quiet:
-                if len(results) > 1:
-                    out.success(f"\n✓ Created {len(results)} shareable link(s)")
+            if results and not out.quiet and len(results) > 1:
+                out.success(f"\n✓ Created {len(results)} shareable link(s)")
             if errors:
                 for error in errors:
                     out.error(error)

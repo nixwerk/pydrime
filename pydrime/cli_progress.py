@@ -4,6 +4,8 @@ This module provides Rich-based progress displays that work with
 the SyncProgressTracker from the sync engine.
 """
 
+from __future__ import annotations
+
 import sys
 from typing import Any
 
@@ -204,7 +206,7 @@ class SyncProgressDisplay:
                     folder_info=self._format_folder_progress(info),
                 )
 
-    def __enter__(self) -> "SyncProgressDisplay":
+    def __enter__(self) -> SyncProgressDisplay:
         """Enter context manager - start progress display."""
         self._progress = Progress(
             SpinnerColumn(),
@@ -367,7 +369,7 @@ class SimpleTextProgressDisplay:
                 file=sys.stderr,
             )
 
-    def __enter__(self) -> "SimpleTextProgressDisplay":
+    def __enter__(self) -> SimpleTextProgressDisplay:
         """Enter context manager."""
         return self
 

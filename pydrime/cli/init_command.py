@@ -1,5 +1,7 @@
 """Init command for configuring Drime Cloud API key."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click

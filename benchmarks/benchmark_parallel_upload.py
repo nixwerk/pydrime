@@ -13,6 +13,8 @@ Usage:
     python benchmarks/benchmark_parallel_upload.py [--api uploads|presign|multipart]
 """
 
+from __future__ import annotations
+
 import argparse
 import logging
 import mimetypes

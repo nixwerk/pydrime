@@ -1,5 +1,7 @@
 """List commands - ls and du commands for pydrime CLI."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click

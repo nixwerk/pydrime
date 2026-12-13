@@ -13,6 +13,8 @@ Usage:
     python benchmarks/run_benchmarks.py benchmark_ignore  # Run specific benchmark
 """
 
+from __future__ import annotations
+
 import argparse
 import subprocess
 import sys

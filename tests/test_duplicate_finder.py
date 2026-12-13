@@ -128,7 +128,7 @@ class TestDuplicateFileFinder:
 
         assert len(duplicates) == 1
         # Should have all 3 files in the duplicate group
-        duplicate_group = list(duplicates.values())[0]
+        duplicate_group = next(iter(duplicates.values()))
         assert len(duplicate_group) == 3
         assert all(entry.name == "file.txt" for entry in duplicate_group)
         assert all(entry.file_size == 100 for entry in duplicate_group)
@@ -185,7 +185,7 @@ class TestDuplicateFileFinder:
 
         # All 3 files should be grouped as duplicates (same base name "document.pdf")
         assert len(duplicates) == 1
-        duplicate_group = list(duplicates.values())[0]
+        duplicate_group = next(iter(duplicates.values()))
         assert len(duplicate_group) == 3
         # Verify all three files are included
         names = {entry.name for entry in duplicate_group}

@@ -1,5 +1,7 @@
 """Vault commands for encrypted storage management."""
 
+from __future__ import annotations
+
 import base64
 import glob as glob_module
 import tempfile

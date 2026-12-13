@@ -36,6 +36,8 @@ Or catch specific exceptions for fine-grained error handling:
         print(f"Other API error: {e}")
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
 from typing import Any
 

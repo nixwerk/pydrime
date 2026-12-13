@@ -402,12 +402,11 @@ def verify_remote_files_have_users(
         errors = []
         all_verified = verified_count == total_count
 
-        if expected_count is not None:
-            if total_count < expected_count:
-                all_verified = False
-                errors.append(
-                    f"Expected {expected_count} files, but only found {total_count}"
-                )
+        if expected_count is not None and total_count < expected_count:
+            all_verified = False
+            errors.append(
+                f"Expected {expected_count} files, but only found {total_count}"
+            )
 
         if verbose:
             print(f"\n[VERIFY] Result: {verified_count}/{total_count} files verified")

@@ -22,6 +22,8 @@ Usage:
     python benchmarks/benchmark_api_upload.py
 """
 
+from __future__ import annotations
+
 import io
 import logging
 import os
@@ -834,12 +836,11 @@ def print_summary(summary: TestSummary) -> None:
             if not result.success:
                 print(f"\n  {result.name}:")
                 print(f"    Error: {result.error}")
-                if result.details:
-                    if "steps" in result.details:
-                        print("    Steps:")
-                        for step in result.details["steps"]:
-                            status = "OK" if step[1] else "FAILED"
-                            print(f"      {step[0]}: {status} {step[2]}")
+                if result.details and "steps" in result.details:
+                    print("    Steps:")
+                    for step in result.details["steps"]:
+                        status = "OK" if step[1] else "FAILED"
+                        print(f"      {step[0]}: {status} {step[2]}")
 
 
 # ============================================================================

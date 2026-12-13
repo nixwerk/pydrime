@@ -36,7 +36,6 @@ from .exceptions import (
 from .hashing import sha256_file, validate_sha256
 from .logging import log_api_request
 from .policy import Action, ExecutionPolicy, get_root_folder_id
-from .sharing import Permission as Permission
 from .sharing import SharingMixin
 from .utils import (
     DEFAULT_CHUNK_SIZE,
@@ -901,9 +900,8 @@ class DrimeClient(SharingMixin):
             return
         parent_id = payload.get("parentId", payload.get("parent_id"))
         parent_scoped = method != "GET" and (
-            path.endswith("/folders")
+            path.endswith(("/folders", "/extract"))
             or path.startswith(("/s3/", "/uploads/", "/entry/"))
-            or path.endswith("/extract")
         )
         if parent_id in (None, 0) and parent_scoped:
             payload["parentId"] = root_folder_id

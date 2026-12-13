@@ -1,5 +1,7 @@
 """PyDrime CLI - Modular command-line interface for Drime Cloud."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click

@@ -11,6 +11,8 @@ Usage:
     python benchmarks/benchmark_timestamp_preservation.py
 """
 
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
@@ -278,7 +280,7 @@ def test_timestamp_preservation(base_dir: Path) -> dict:
     print_separator("STEP 2: DOWNLOAD TO DIFFERENT LOCATION", "-")
     sync_pair_download = f"{download_dir}:cloudToLocal:/{cloud_folder}"
 
-    exit_code, output = run_sync_command(sync_pair_download)
+    exit_code, _output = run_sync_command(sync_pair_download)
 
     if exit_code != 0:
         print_error(f"Download failed with exit code {exit_code}")

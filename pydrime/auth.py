@@ -1,5 +1,7 @@
 """Authentication and API key validation helpers."""
 
+from __future__ import annotations
+
 from typing import Any
 
 from .config import config

@@ -5069,7 +5069,7 @@ class TestWindowsPathHandling:
             files_arg = call_args[1]["files"] if call_args[1] else call_args[0][0]
 
             # Find the file with nested path
-            nested_file = [f for f in files_arg if f["name"] == "test.txt"][0]
+            nested_file = next(f for f in files_arg if f["name"] == "test.txt")
             rel_path = nested_file.get("relativePath", "")
 
             # Check that relativePath uses forward slashes only

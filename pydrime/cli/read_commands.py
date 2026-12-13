@@ -1,5 +1,7 @@
 """Read commands - cat, head, and tail commands for pydrime CLI."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click

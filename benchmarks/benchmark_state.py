@@ -13,6 +13,8 @@ Tests:
 All operations use the pydrime CLI sync command via subprocess.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import shutil
@@ -148,7 +150,7 @@ def test_initial_sync_creates_state(local_dir: Path, remote_folder: str) -> bool
 
     # Sync using twoWay mode
     sync_pair = f"{local_dir}:twoWay:/{remote_folder}"
-    exit_code, stdout = run_sync_command(sync_pair)
+    exit_code, _stdout = run_sync_command(sync_pair)
 
     if exit_code != 0:
         print(f"[FAIL] Sync failed with exit code {exit_code}")
@@ -347,7 +349,7 @@ def test_state_updates_on_add(local_dir: Path, remote_folder: str) -> bool:
 
     # Sync
     sync_pair = f"{local_dir}:twoWay:/{remote_folder}"
-    exit_code, stdout = run_sync_command(sync_pair)
+    exit_code, _stdout = run_sync_command(sync_pair)
 
     if exit_code != 0:
         print(f"[FAIL] Sync failed with exit code {exit_code}")
@@ -427,7 +429,7 @@ def test_state_updates_on_delete(local_dir: Path, remote_folder: str) -> bool:
 
     # Sync
     sync_pair = f"{local_dir}:twoWay:/{remote_folder}"
-    exit_code, stdout = run_sync_command(sync_pair)
+    exit_code, _stdout = run_sync_command(sync_pair)
 
     if exit_code != 0:
         print(f"[FAIL] Sync failed with exit code {exit_code}")
@@ -495,7 +497,7 @@ def test_state_persistence(local_dir: Path, remote_folder: str) -> bool:
 
     # Run sync again (should be idempotent)
     sync_pair = f"{local_dir}:twoWay:/{remote_folder}"
-    exit_code, stdout = run_sync_command(sync_pair)
+    exit_code, _stdout = run_sync_command(sync_pair)
 
     if exit_code != 0:
         print(f"[FAIL] Sync failed with exit code {exit_code}")

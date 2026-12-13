@@ -1,5 +1,7 @@
 """Utility commands - status, cd, usage, validate, and find_duplicates commands."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any, cast
 

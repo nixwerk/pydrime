@@ -1,5 +1,7 @@
 """Upload preview and dry-run display utilities."""
 
+from __future__ import annotations
+
 from pathlib import Path, PurePosixPath
 from typing import Any
 

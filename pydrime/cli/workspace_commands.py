@@ -1,5 +1,7 @@
 """Workspace-related commands."""
 
+from __future__ import annotations
+
 import base64
 import mimetypes
 from pathlib import Path

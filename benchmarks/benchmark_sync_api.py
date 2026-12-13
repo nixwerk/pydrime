@@ -19,6 +19,8 @@ Usage:
     python benchmarks/test_sync_api.py
 """
 
+from __future__ import annotations
+
 import logging
 import os
 import shutil

@@ -1,5 +1,7 @@
 """Special views commands - recent, trash, and starred commands for pydrime CLI."""
 
+from __future__ import annotations
+
 from typing import Any
 
 import click

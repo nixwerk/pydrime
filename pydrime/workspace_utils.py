@@ -1,5 +1,7 @@
 """Workspace resolution and display utilities."""
 
+from __future__ import annotations
+
 from typing import Any
 
 from .api import DrimeClient
@@ -90,9 +92,8 @@ def resolve_workspace_identifier(
             isinstance(name, str)
             and workspace_id is not None
             and name.casefold() == identifier.casefold()
-        ):
-            if workspace_id not in {match_id for match_id, _ in matches}:
-                matches.append((workspace_id, name))
+        ) and workspace_id not in {match_id for match_id, _ in matches}:
+            matches.append((workspace_id, name))
 
     if len(matches) > 1:
         ids = ", ".join(str(workspace_id) for workspace_id, _ in matches)

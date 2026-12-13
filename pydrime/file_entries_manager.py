@@ -1,5 +1,7 @@
 """Manager for fetching and caching file entries with automatic pagination."""
 
+from __future__ import annotations
+
 import logging
 import threading
 from collections.abc import Generator
@@ -322,7 +324,7 @@ class FileEntriesManager:
         visited: set[int] | None = None,
         per_page: int = 100,
         batch_size: int = 50,
-    ) -> "Generator[list[tuple[FileEntry, str]], None, None]":
+    ) -> Generator[list[tuple[FileEntry, str]]]:
         """Recursively iterate all file entries in batches (generator).
 
         This is a streaming version of get_all_recursive that yields batches

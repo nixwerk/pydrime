@@ -1,5 +1,7 @@
 """Utilities for finding duplicate files in Drime Cloud storage."""
 
+from __future__ import annotations
+
 import re
 from collections import defaultdict
 
