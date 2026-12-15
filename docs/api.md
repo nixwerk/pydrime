@@ -385,33 +385,52 @@ result = client.get_file_entries(starred_only=True)
 
 ## Workspace Operations
 
-```python
-# Get user workspaces
-result = client.get_workspaces()
-for workspace in result['workspaces']:
-    print(f"{workspace['name']} (ID: {workspace['id']})")
-
-# Get logged user info
-user_info = client.get_logged_user()
-print(f"Logged in as: {user_info['user']['email']}")
-```
-
-The client also supports user and workspace management. `get_space_usage` and
-`get_workspace_file_stats` accept a workspace ID, while `get_notifications` is paginated
-with `per_page` and `page`. Workspace creation, detail lookup, name updates, deletion,
-avatar upload, and role lookup are exposed as `create_workspace`, `get_workspace`,
-`update_workspace`, `delete_workspace`, `upload_workspace_avatar`, and
-`get_workspace_roles`.
+The client returns Drime's response payloads without reshaping them. Current user and
+workspace responses include the `user`, `workspaces`, or `workspace` wrapper shown here:
 
 ```python
-user = client.get_logged_user()
-storage = client.get_space_usage(workspace_id=5)
-workspace = client.get_workspace(5)
-stats = client.get_workspace_file_stats(workspace_id=5)
-notifications = client.get_notifications(per_page=20, page=2)
+import base64
+from pathlib import Path
+# Current user
+user = client.get_logged_user()["user"]
+print(user["display_name"], user["email"])
+
+# List workspaces
+for workspace in client.get_workspaces()["workspaces"]:
+    print(workspace["id"], workspace["name"])
+
+# Create, inspect, and rename a workspace
+created = client.create_workspace("Research")["workspace"]
+workspace_id = created["id"]
+workspace = client.get_workspace(workspace_id)["workspace"]
+renamed = client.update_workspace(workspace_id, "Research Team")["workspace"]
+
+# Get workspace roles from the paginated response
+roles = client.get_workspace_roles()["pagination"]["data"]
+
+# Read flat storage usage and file statistics
+usage = client.get_space_usage(workspace_id=workspace_id)
+stats = client.get_workspace_file_stats(workspace_id=workspace_id)
+print(f"Used: {usage['used']}")
+print(f"Available: {usage['available']}")
+print(f"Files: {stats['files']}, bytes: {stats['size']}")
+
+# Upload an avatar data URL
+
+avatar_bytes = Path("avatar.png").read_bytes()
+avatar = "data:image/png;base64," + base64.b64encode(avatar_bytes).decode("ascii")
+client.upload_workspace_avatar(workspace_id, avatar)
+
+# Delete a workspace
+client.delete_workspace(workspace_id)
 ```
 
-`upload_workspace_avatar` accepts base64 image data or a data URL.
+`delete_workspace()` handles Drime's documented `POST /workspace/{id}?_method=DELETE`
+transport form internally. `upload_workspace_avatar()` sends its avatar data URL in a
+JSON request body.
+
+Workspace IDs can also be passed to `get_space_usage()` and
+`get_workspace_file_stats()`. The personal workspace convention is ID `0`.
 
 ## Authentication
 
@@ -449,45 +468,25 @@ access_token = result['user']['access_token']
 ```python
 client = DrimeClient(
     api_key="your_key",
-    api_url="https://custom.api.url/v1"
+    api_url="https://custom.api.url/v1",
 )
 ```
 
-### Session Management
+### HTTP connection management
 
-The client uses a `requests.Session` object internally, which reuses connections for
-better performance:
+`DrimeClient` uses a lazily created `httpx.Client` with connection pooling, Bearer
+authentication, configured timeouts, redirects, and application-level retry handling.
+Call `client.close()` when you need to release its connection pool. A later request can
+create a new client automatically.
 
 ```python
-# The session is automatically managed
 client = DrimeClient(api_key="your_key")
 
-# Multiple requests reuse the same connection
+# Requests made by this client reuse its HTTP connection pool.
 client.upload_file(Path("file1.txt"))
 client.upload_file(Path("file2.txt"))
-client.upload_file(Path("file3.txt"))
-```
 
-## Session Management
-
-The client manages HTTP connections automatically. For batch operations, you can
-explicitly close the client to ensure all requests are completed:
-
-```python
-from pydrime import DrimeClient
-from pathlib import Path
-
-client = DrimeClient(api_key="your_key")
-
-# Upload multiple files
-for file in files:
-    client.upload_file(file)
-
-# Close the client to ensure all uploads are complete
 client.close()
-
-# The client can be reused after closing - it will reconnect automatically
-client.list_files()
 ```
 
 ## Validate Uploads
@@ -568,13 +567,18 @@ entry_id = client.resolve_entry_identifier("480432024")
 ## Notifications
 
 ```python
-# Get user notifications
 result = client.get_notifications(per_page=10, page=1)
-notifications = result["pagination"]["data"]
 
-for notif in notifications:
-    print(notif["data"]["lines"][0]["content"])
+for notification in result.get("pagination", {}).get("data", []):
+    print(
+        notification.get("type"),
+        notification.get("created_at"),
+        notification.get("data", {}),
+    )
 ```
+
+Notification `data` is type-specific. Treat it as an arbitrary payload rather than
+assuming a fixed nested structure.
 
 ## Notes
 
@@ -609,10 +613,9 @@ print(result["success"])  # True
 ## Space Usage
 
 ```python
-# Get storage usage information
-team_usage = client.get_space_usage(workspace_id=5)
 usage = client.get_space_usage()
-print(f"Used: {usage}")
+print(f"Used: {usage['used']}")
+print(f"Available: {usage['available']}")
 ```
 
 ## Vault Operations

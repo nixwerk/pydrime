@@ -193,6 +193,18 @@ storage. Deleting the active team workspace returns the CLI to personal storage 
 root. Personal storage cannot be renamed, deleted, or assigned an avatar. Workspace
 deletion requires confirmation, and non-interactive use requires `--yes`.
 
+Workspace administration commands include create, rename, avatar upload, statistics,
+role listing, and deletion:
+
+```bash
+pydrime workspace create "Research"
+pydrime workspace rename Research "Research Team"
+pydrime workspace avatar "Research Team" ./avatar.png
+pydrime workspace stats "Research Team"
+pydrime workspace roles
+pydrime workspace delete "Research Team"
+```
+
 ## Use the encrypted vault
 
 Vault commands encrypt files before uploading and decrypt them when downloading. Unlock

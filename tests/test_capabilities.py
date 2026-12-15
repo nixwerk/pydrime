@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import click
@@ -93,9 +94,37 @@ def test_workspace_and_global_view_requirements_match_policy() -> None:
     assert Action.GLOBAL_VIEW in workspace_roles.policy_actions
     assert workspace_stats.global_view is True
     assert Action.GLOBAL_VIEW in workspace_stats.policy_actions
-    assert COMMAND_REQUIREMENTS["notifications"].policy_actions == frozenset(
-        {Action.READ}
+    whoami = COMMAND_REQUIREMENTS["whoami"]
+    notifications = COMMAND_REQUIREMENTS["notifications"]
+
+    assert whoami.policy_actions == frozenset({Action.READ})
+    assert whoami.global_view is False
+    assert notifications.policy_actions == frozenset({Action.GLOBAL_VIEW})
+    assert notifications.global_view is True
+
+
+def test_global_view_capabilities_match_rooted_profile_policy() -> None:
+    context = _execution_context()
+    global_view_policy = replace(
+        context.policy,
+        allowed_actions=context.policy.allowed_actions | {Action.GLOBAL_VIEW},
     )
+    global_view_context = ExecutionContext(
+        global_view_policy, context.credential_type, context.credential_source
+    )
+    global_view_commands = build_capabilities(global_view_context)["commands"]
+
+    assert global_view_commands["notifications"]["allowed"] is True
+
+    rooted_policy = replace(global_view_policy, root_folder_id=42)
+    rooted_context = ExecutionContext(
+        rooted_policy, context.credential_type, context.credential_source
+    )
+    rooted_commands = build_capabilities(rooted_context)["commands"]
+
+    assert rooted_commands["whoami"]["allowed"] is True
+    assert rooted_commands["notifications"]["global_view"] is True
+    assert rooted_commands["notifications"]["allowed"] is False
 
 
 def test_locked_profile_reports_allowed_and_denied_commands() -> None:

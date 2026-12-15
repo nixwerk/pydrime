@@ -42,10 +42,20 @@ def api_client() -> Iterator[Mock]:
 
 
 def test_user_workspace_and_notifications_commands(runner, api_client):
-    api_client.get_logged_user.return_value = {"user": {"id": 4, "email": "a@b.c"}}
+    user_response = {
+        "user": {
+            "id": 15843,
+            "email": "user@example.com",
+            "display_name": "John Doe",
+            "first_name": "John",
+            "last_name": "Doe",
+        },
+        "status": "success",
+    }
+    api_client.get_logged_user.return_value = user_response
     result = runner.invoke(main, ["--json", "whoami"])
     assert result.exit_code == 0
-    assert '"email": "a@b.c"' in result.output
+    assert json.loads(result.output)["data"] == user_response
 
     api_client.get_workspace.return_value = {"id": 7, "name": "Team"}
     result = runner.invoke(main, ["--json", "workspace", "show", "7"])
@@ -70,14 +80,115 @@ def test_user_workspace_and_notifications_commands(runner, api_client):
     assert result.exit_code == 0
     assert "owner" in result.output
 
-    api_client.get_notifications.return_value = {
-        "data": [{"id": 3, "message": "Updated"}],
-        "current_page": 3,
+    notification_response = {
+        "pagination": {
+            "current_page": 3,
+            "data": [
+                {
+                    "id": "abc123",
+                    "type": "file_shared",
+                    "data": {
+                        "file_name": "document.pdf",
+                        "shared_by": "colleague@example.com",
+                    },
+                    "read_at": None,
+                    "created_at": "2025-01-15T10:30:00.000000Z",
+                }
+            ],
+            "last_page": 3,
+            "per_page": 25,
+            "total": 1,
+        }
     }
+    api_client.get_notifications.return_value = notification_response
     result = runner.invoke(main, ["notifications", "--per-page", "25", "--page", "3"])
     assert result.exit_code == 0
+    assert "file_shared" in result.output
+    assert "document.pdf" in result.output
+    assert '"file_name":"document.pdf"' in result.output
+    api_client.get_notifications.assert_called_with(25, 3)
+
+    result = runner.invoke(
+        main, ["--json", "notifications", "--per-page", "25", "--page", "3"]
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.output)["data"] == notification_response
+
+
+def test_whoami_human_output_uses_display_name(runner, api_client):
+    api_client.get_logged_user.return_value = {
+        "user": {
+            "id": 15843,
+            "email": "user@example.com",
+            "display_name": "John Doe",
+        },
+        "status": "success",
+    }
+
+    result = runner.invoke(main, ["whoami"])
+
+    assert result.exit_code == 0
+    assert "John Doe" in result.output
+    assert "user@example.com" in result.output
+
+
+@pytest.mark.parametrize(
+    ("user", "expected_name"),
+    [
+        ({"display_name": None, "first_name": "Jane", "last_name": "Doe"}, "Jane Doe"),
+        ({"display_name": "", "username": "jdoe"}, "jdoe"),
+        ({"email": "user@example.com"}, "user@example.com"),
+    ],
+)
+def test_whoami_human_output_name_fallbacks(runner, api_client, user, expected_name):
+    api_client.get_logged_user.return_value = {"user": user}
+
+    result = runner.invoke(main, ["whoami"])
+
+    assert result.exit_code == 0
+    assert expected_name in result.output
+
+
+def test_whoami_malformed_response_keeps_warning(runner, api_client):
+    api_client.get_logged_user.return_value = {"user": []}
+
+    result = runner.invoke(main, ["whoami"])
+
+    assert result.exit_code == 0
+    assert "Unexpected user response format" in result.output
+
+
+def test_notifications_supports_legacy_top_level_data(runner, api_client):
+    api_client.get_notifications.return_value = {
+        "data": [{"id": "old-1", "type": "legacy", "data": {"message": "Updated"}}]
+    }
+
+    result = runner.invoke(main, ["notifications"])
+
+    assert result.exit_code == 0
+    assert "legacy" in result.output
     assert "Updated" in result.output
-    api_client.get_notifications.assert_called_once_with(25, 3)
+
+
+def test_notifications_empty_pagination_reports_no_notifications(runner, api_client):
+    api_client.get_notifications.return_value = {"pagination": {"data": []}}
+
+    result = runner.invoke(main, ["notifications"])
+
+    assert result.exit_code == 0
+    assert "No notifications found" in result.output
+
+
+def test_notifications_malformed_pagination_reports_unexpected_response(
+    runner, api_client
+):
+    api_client.get_notifications.return_value = {"pagination": {"data": "invalid"}}
+
+    result = runner.invoke(main, ["notifications"])
+
+    assert result.exit_code == 0
+    assert "Unexpected notifications response format" in result.output
+    assert '"data": "invalid"' in result.output
 
 
 def test_workspace_delete_confirmation_and_yes(runner, api_client):

@@ -125,7 +125,9 @@ COMMAND_REQUIREMENTS: dict[str, CommandRequirements] = {
     "workspace roles": _WORKSPACE_DISCOVERY,
     "workspace stats": _WORKSPACE_GLOBAL_READ,
     "notifications": CommandRequirements(
-        frozenset({"notifications.read"}), frozenset({Action.READ})
+        frozenset({"notifications.read"}),
+        frozenset({Action.GLOBAL_VIEW}),
+        global_view=True,
     ),
     "mkdir": _FOLDER_WRITE,
     "rename": _ENTRY_RENAME,
@@ -195,6 +197,10 @@ def build_capabilities(context: ExecutionContext) -> dict[str, Any]:
             )
             and (
                 not requirements.workspace_discovery or policy.allow_workspace_discovery
+            )
+            and not (
+                (requirements.global_view or requirements.workspace_discovery)
+                and policy.root_folder_id is not None
             ),
         }
         for name, requirements in COMMAND_REQUIREMENTS.items()
