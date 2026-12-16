@@ -28,6 +28,29 @@ def _unlocked_workspace_policy() -> ExecutionPolicy:
     return ExecutionPolicy.from_profile("default", {}, None, None)
 
 
+def _stat_entry_response() -> dict[str, Any]:
+    return {
+        "fileEntry": {
+            "id": 480424796,
+            "name": "test.txt",
+            "file_name": "test.txt",
+            "mime": "text/plain",
+            "file_size": 1024,
+            "parent_id": None,
+            "created_at": "2025-01-01T00:00:00.000000Z",
+            "updated_at": "2025-01-01T00:00:00.000000Z",
+            "type": "file",
+            "extension": "txt",
+            "hash": "NDgwNDI0Nzk2fA",
+            "url": "https://signed.example/file?token=hidden",
+            "users": [],
+            "public": False,
+            "description": None,
+            "workspace_id": 0,
+        }
+    }
+
+
 def _resolve_integer_entry(*, identifier: str, **_kwargs: Any) -> int:
     return int(identifier)
 
@@ -47,6 +70,10 @@ def isolate_cli_configuration(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, "CONFIG_DIR", config_dir)
     monkeypatch.setattr(Config, "CONFIG_FILE", config_dir / "config")
     config.__init__()
+    monkeypatch.setattr(
+        "pydrime.cli.upload_command.IntegrityEvidenceStore",
+        lambda: Mock(),
+    )
 
 
 @pytest.fixture
@@ -533,6 +560,9 @@ class TestLsCommand:
     def test_ls_with_files(self, mock_config, mock_client_class, runner):
         """Test ls command with files present."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
+        mock_config.get_current_folder.return_value = None
+        mock_config.get_default_workspace.return_value = 0
 
         mock_client = Mock()
         mock_client.get_file_entries.return_value = {
@@ -583,6 +613,9 @@ class TestLsCommand:
     def test_ls_no_files(self, mock_config, mock_client_class, runner):
         """Test ls command with no files."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
+        mock_config.get_current_folder.return_value = None
+        mock_config.get_default_workspace.return_value = 0
 
         mock_client = Mock()
         mock_client.get_file_entries.return_value = {"data": []}
@@ -600,6 +633,9 @@ class TestLsCommand:
     def test_ls_with_query(self, mock_config, mock_client_class, runner):
         """Test ls command with search query."""
         mock_config.is_configured.return_value = True
+        mock_config.execution_policy = _unlocked_workspace_policy()
+        mock_config.get_current_folder.return_value = None
+        mock_config.get_default_workspace.return_value = 0
 
         mock_client = Mock()
         mock_client.get_file_entries.return_value = {"data": []}
@@ -3246,116 +3282,58 @@ class TestDownloadCommandWithIdSupport:
 
 
 class TestStatCommand:
-    """Tests for the stat command."""
+    """Tests for the stat command's shared operation handler."""
 
-    @patch("pydrime.download_helpers.get_entry_from_hash")
-    @patch("pydrime.download_helpers.resolve_identifier_to_hash")
     @patch("pydrime.cli.info_commands.DrimeClient")
     @patch("pydrime.cli.info_commands.config")
-    def test_stat_by_id(
-        self,
-        mock_config,
-        mock_client_class,
-        mock_resolve,
-        mock_get_entry,
-        runner,
-    ):
-        """Test stat command with file ID."""
+    def test_stat_by_id(self, mock_config, mock_client_class, runner):
         mock_config.is_configured.return_value = True
-        mock_client = Mock()
-        mock_client_class.return_value = mock_client
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.get_current_folder.return_value = None
         mock_config.get_default_workspace.return_value = 0
-
-        # Mock resolve_identifier_to_hash to return a hash
-        mock_resolve.return_value = "NDgwNDI0Nzk2fA"
-
-        # Mock get_entry_from_hash to return a FileEntry
-        mock_entry = Mock()
-        mock_entry.id = 480424796
-        mock_entry.name = "test.txt"
-        mock_entry.type = "file"
-        mock_entry.hash = "NDgwNDI0Nzk2fA"
-        mock_entry.file_size = 1024
-        mock_entry.parent_id = None
-        mock_entry.created_at = "2025-01-01T00:00:00.000000Z"
-        mock_entry.updated_at = "2025-01-01T00:00:00.000000Z"
-        mock_entry.users = []
-        mock_entry.public = False
-        mock_entry.description = None
-        mock_entry.extension = "txt"
-        mock_entry.mime = "text/plain"
-        mock_entry.workspace_id = None
-        mock_get_entry.return_value = mock_entry
+        mock_client = Mock()
+        mock_client.get_file_entry.return_value = _stat_entry_response()
+        mock_client_class.return_value = mock_client
 
         result = runner.invoke(main, ["stat", "480424796"])
 
         assert result.exit_code == 0
         assert "test.txt" in result.output
+        mock_client.get_file_entry.assert_called_once_with(480424796, workspace_id=0)
 
-    @patch("pydrime.download_helpers.get_entry_from_hash")
-    @patch("pydrime.download_helpers.resolve_identifier_to_hash")
     @patch("pydrime.cli.info_commands.DrimeClient")
     @patch("pydrime.cli.info_commands.config")
-    def test_stat_by_hash(
-        self,
-        mock_config,
-        mock_client_class,
-        mock_resolve,
-        mock_get_entry,
-        runner,
-    ):
-        """Test stat command with file hash."""
+    def test_stat_by_hash(self, mock_config, mock_client_class, runner):
         mock_config.is_configured.return_value = True
-        mock_client = Mock()
-        mock_client_class.return_value = mock_client
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.get_current_folder.return_value = None
         mock_config.get_default_workspace.return_value = 0
-
-        # Mock resolve_identifier_to_hash to return the hash
-        mock_resolve.return_value = "NDgwNDI0Nzk2fA"
-
-        # Mock get_entry_from_hash to return a FileEntry
-        mock_entry = Mock()
-        mock_entry.id = 480424796
-        mock_entry.name = "test.txt"
-        mock_entry.type = "file"
-        mock_entry.hash = "NDgwNDI0Nzk2fA"
-        mock_entry.file_size = 1024
-        mock_entry.parent_id = None
-        mock_entry.created_at = "2025-01-01T00:00:00.000000Z"
-        mock_entry.updated_at = "2025-01-01T00:00:00.000000Z"
-        mock_entry.users = []
-        mock_entry.public = False
-        mock_entry.description = None
-        mock_entry.extension = "txt"
-        mock_entry.mime = "text/plain"
-        mock_entry.workspace_id = None
-        mock_get_entry.return_value = mock_entry
+        mock_client = Mock()
+        mock_client.get_file_entry.return_value = _stat_entry_response()
+        mock_client_class.return_value = mock_client
 
         result = runner.invoke(main, ["stat", "NDgwNDI0Nzk2fA"])
 
         assert result.exit_code == 0
         assert "test.txt" in result.output
+        mock_client.get_file_entry.assert_called_once_with(480424796, workspace_id=0)
 
-    @patch("pydrime.download_helpers.resolve_identifier_to_hash")
     @patch("pydrime.cli.info_commands.DrimeClient")
     @patch("pydrime.cli.info_commands.config")
-    def test_stat_not_found(self, mock_config, mock_client_class, mock_resolve, runner):
-        """Test stat command with non-existent ID."""
+    def test_stat_not_found(self, mock_config, mock_client_class, runner):
         mock_config.is_configured.return_value = True
-        mock_client = Mock()
-        mock_client_class.return_value = mock_client
+        mock_config.execution_policy = _unlocked_workspace_policy()
         mock_config.get_current_folder.return_value = None
         mock_config.get_default_workspace.return_value = 0
-
-        # Mock resolve_identifier_to_hash to return None (not found)
-        mock_resolve.return_value = None
+        mock_client = Mock()
+        mock_client.get_file_entry.return_value = {}
+        mock_client_class.return_value = mock_client
 
         result = runner.invoke(main, ["stat", "999999"])
 
         assert result.exit_code == 1
         assert "not found" in result.output.lower()
+        mock_client.get_file_entry.assert_called_once_with(999999, workspace_id=0)
 
 
 class TestCatCommand:
@@ -3847,6 +3825,8 @@ class TestRecursiveFlag:
         """Test ls with recursive flag."""
         mock_config.is_configured.return_value = True
         mock_config.get_current_folder.return_value = None  # Mock current folder
+        mock_config.execution_policy = _unlocked_workspace_policy()
+        mock_config.get_default_workspace.return_value = 0
         mock_client = Mock()
         mock_client_class.return_value = mock_client
 
@@ -6194,7 +6174,9 @@ def _configure_json_upload(mock_cli_config, mock_auth_config, mock_client_class)
     mock_cli_config.get_default_workspace.return_value = 0
     mock_cli_config.get_current_folder.return_value = None
     mock_auth_config.is_configured.return_value = True
-    mock_client_class.return_value = Mock()
+    mock_client = Mock()
+    mock_client.get_logged_user.return_value = {"user": {"id": 123}}
+    mock_client_class.return_value = mock_client
 
 
 @patch("syncengine.SyncEngine")
@@ -6290,8 +6272,14 @@ def test_upload_verified_json_reports_exact_entry_result(
         "server_sha256": "a" * 64,
         "reason": None,
         "upload_succeeded": True,
+        "evidence_persisted": None,
+        "evidence_error": None,
     }
-    service_class.assert_called_once_with(client)
+    service_class.assert_called_once()
+    service_args, service_kwargs = service_class.call_args
+    assert service_args == (client,)
+    assert service_kwargs["account_id"] == "123"
+    assert service_kwargs["evidence_store"] is not None
     assert service_class.return_value.upload_file.call_args.kwargs["relative_path"] == (
         "document.txt"
     )
@@ -6397,8 +6385,10 @@ def test_upload_verified_json_preserves_post_upload_recovery_data(
         "local_sha256": "c" * 64,
         "verification_status": "error",
         "server_sha256": None,
-        "reason": "verification timed out",
+        "reason": "Integrity verification request failed after upload.",
         "upload_succeeded": True,
+        "evidence_persisted": None,
+        "evidence_error": None,
     }
     assert payload["error"]["code"] == "integrity_verification_error"
     client.delete_file_entries.assert_not_called()
@@ -6430,27 +6420,41 @@ def test_upload_verified_rejects_conflicting_sha256_flags(
     service_class.assert_not_called()
 
 
+@patch("pydrime.cli.upload_command.DrimeClient")
 @patch("pydrime.auth.config")
 @patch("pydrime.cli.upload_command.config")
-def test_upload_verified_rejects_directory(
-    mock_cli_config, mock_auth_config, runner, tmp_path
+def test_upload_verified_accepts_empty_directory(
+    mock_cli_config, mock_auth_config, mock_client_class, runner, tmp_path
 ):
     mock_cli_config.is_configured.return_value = True
     mock_cli_config.get_default_workspace.return_value = 0
     mock_cli_config.get_current_folder.return_value = None
     mock_auth_config.is_configured.return_value = True
+    mock_auth_config.api_key = "offline-test-key"
+    mock_client_class.return_value = Mock()
     source = tmp_path / "collection"
     source.mkdir()
 
-    with patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class:
+    with (
+        patch(
+            "pydrime.cli.upload_command.format_workspace_display",
+            return_value=("Personal", None),
+        ),
+        patch(
+            "pydrime.cli.upload_command.get_folder_display_name",
+            return_value=("/", None),
+        ),
+        patch("pydrime.cli.upload_command.get_root_folder_id", return_value=None),
+        patch("pydrime.cli.upload_command.VerifiedUploadService") as service_class,
+    ):
         result = runner.invoke(
             main, ["--json", "upload", str(source), "--verify-integrity"]
         )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
-    assert payload["ok"] is False
-    assert "requires a single file" in payload["error"]["message"]
+    assert payload["ok"] is True
+    assert payload["data"] == {"success": 0, "failed": 0, "skipped": 0}
     service_class.assert_not_called()
 
 

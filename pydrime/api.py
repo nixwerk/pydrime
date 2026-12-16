@@ -5,18 +5,24 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import re
 import ssl
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from .api_contract import load_api_contracts
 from .config import config
 from .exceptions import (
+    DrimeAmbiguousMutationError,
     DrimeAPIError,
     DrimeAuthenticationError,
     DrimeConfigError,
@@ -37,10 +43,12 @@ from .hashing import sha256_file, validate_sha256
 from .logging import log_api_request
 from .policy import Action, ExecutionPolicy, get_root_folder_id
 from .sharing import SharingMixin
+from .transport import ReconciliationResult, ReplaySafety, ReplaySafetyRegistry
 from .utils import (
     DEFAULT_CHUNK_SIZE,
     DEFAULT_MAX_RETRIES,
     DEFAULT_MULTIPART_THRESHOLD,
+    MAX_MULTIPART_PARTS,
     MULTIPART_PART_SIGN_BATCH_SIZE,
     _should_use_multipart,
 )
@@ -117,6 +125,42 @@ DEFAULT_DOWNLOAD_TIMEOUT = 120.0  # Downloads
 DEFAULT_S3_MAX_RETRIES = 3
 DEFAULT_S3_RETRY_DELAY = 2.0  # Initial delay in seconds
 MULTIPART_STATE_DIR = Path.home() / ".config" / "pydrime" / "multipart"
+MULTIPART_RECONCILIATION_PAGE_SIZE: int = 100
+MAX_MULTIPART_RECONCILIATION_PAGES: int = 100
+
+
+MAX_RETRY_AFTER_SECONDS = 300.0
+MAX_RETRY_DELAY_SECONDS = 300.0
+
+
+def _parse_retry_after(
+    value: str | None, *, now: datetime | None = None
+) -> float | None:
+    """Parse a delta-seconds or HTTP-date Retry-After value with a fixed cap."""
+    if not value:
+        return None
+    try:
+        delay = float(value)
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None:
+            current_time = current_time.replace(tzinfo=timezone.utc)
+        delay = (retry_at - current_time).total_seconds()
+    if not math.isfinite(delay):
+        return None
+    return min(MAX_RETRY_AFTER_SECONDS, max(0.0, delay))
+
+
+@lru_cache(maxsize=1)
+def _get_replay_safety_registry() -> ReplaySafetyRegistry:
+    """Load the checked-in provider contracts once for request classification."""
+    return ReplaySafetyRegistry(load_api_contracts())
 
 
 def _is_ssl_error(exception: Exception) -> bool:
@@ -249,14 +293,28 @@ def _load_multipart_state(
 
     if not isinstance(state, dict) or state.get("identity") != identity:
         raise DrimeUploadError("Saved multipart state does not match this upload")
+    phase = state.get("phase")
     if (
-        state.get("phase") not in {"uploading", "completed"}
+        phase
+        not in {
+            "uploading",
+            "storage_completed",
+            "registration_pending",
+            "registered",
+            "completed",
+        }
         or not isinstance(state.get("key"), str)
         or not state["key"]
         or not isinstance(state.get("uploadId"), str)
         or not state["uploadId"]
+        or (
+            phase == "registered"
+            and (type(state.get("entryId")) is not int or state["entryId"] <= 0)
+        )
     ):
         raise DrimeUploadError("Saved multipart state is incomplete")
+    if phase == "completed":
+        state["phase"] = "storage_completed"
     return state
 
 
@@ -318,6 +376,43 @@ def _normalize_uploaded_parts(
         etag = _normalize_multipart_etag(part.get("ETag"), part_number)
         normalized[part_number] = {"PartNumber": part_number, "ETag": etag}
     return normalized
+
+
+def _multipart_entry_name_matches(
+    entry: dict[str, Any], target_names: set[str]
+) -> bool:
+    """Return whether an entry exposes one of the requested registration names."""
+    return any(
+        isinstance(name, str) and name.casefold() in target_names
+        for name in (entry.get("name"), entry.get("file_name"))
+    )
+
+
+def _parse_multipart_listing_page(
+    response: Any, page: int
+) -> tuple[list[dict[str, Any]], int, int, int] | None:
+    """Validate one provider listing page and return its pagination values."""
+    if not isinstance(response, dict):
+        return None
+    entries = response.get("data")
+    current_page = response.get("current_page")
+    last_page = response.get("last_page")
+    per_page = response.get("per_page")
+    total = response.get("total")
+    if (
+        not isinstance(entries, list)
+        or not all(isinstance(entry, dict) for entry in entries)
+        or type(current_page) is not int
+        or current_page != page
+        or type(last_page) is not int
+        or last_page < 1
+        or type(per_page) is not int
+        or per_page < 1
+        or type(total) is not int
+        or total < 0
+    ):
+        return None
+    return entries, last_page, per_page, total
 
 
 def _normalize_duplicate_names(value: object) -> list[str]:
@@ -553,7 +648,12 @@ class DrimeClient(SharingMixin):
             for manager in self._entries_managers.values():
                 manager.invalidate_folder_by_id(folder_id)
 
-    def _should_retry(self, exception: Exception, attempt: int) -> bool:
+    def _should_retry(
+        self,
+        exception: Exception,
+        attempt: int,
+        replay_safety: ReplaySafety = ReplaySafety.UNSAFE,
+    ) -> bool:
         """Determine if a request should be retried.
 
         Args:
@@ -563,6 +663,10 @@ class DrimeClient(SharingMixin):
         Returns:
             True if the request should be retried, False otherwise
         """
+        # Don't retry if attempts are exhausted or the contract forbids replay.
+        if not replay_safety.permits_automatic_retry:
+            return False
+
         # Don't retry if we've exhausted our attempts
         if attempt >= self.max_retries:
             return False
@@ -601,7 +705,10 @@ class DrimeClient(SharingMixin):
         base_delay = self.retry_delay * (2**attempt)
         # Add jitter: +/- 25% of base delay
         jitter = base_delay * 0.25 * (2 * random.random() - 1)
-        return float(base_delay + jitter)
+        return min(
+            MAX_RETRY_DELAY_SECONDS,
+            max(0.0, float(base_delay + jitter)),
+        )
 
     def _handle_http_error(
         self, e: httpx.HTTPStatusError, attempt: int
@@ -685,10 +792,7 @@ class DrimeClient(SharingMixin):
             )
         if status_code == 429:
             retry_after_header = e.response.headers.get("Retry-After")
-            try:
-                retry_after = float(retry_after_header) if retry_after_header else None
-            except ValueError:
-                retry_after = None
+            retry_after = _parse_retry_after(retry_after_header)
             error = DrimeRateLimitError(
                 message,
                 retry_after=retry_after,
@@ -1074,27 +1178,141 @@ class DrimeClient(SharingMixin):
                 method, path, request_params, request_payload, root_workspace
             )
 
-    def _request(self, method: str, endpoint: str, **kwargs: Any) -> Any:
-        """Make an API request with retry logic.
+    def _resolve_ambiguous_mutation(
+        self,
+        method: str,
+        endpoint: str,
+        replay_safety: ReplaySafety,
+        attempt: int,
+        reconcile: (
+            Callable[[DrimeAmbiguousMutationError], ReconciliationResult | None] | None
+        ),
+        *,
+        status_code: int | None = None,
+    ) -> ReconciliationResult:
+        """Reconcile a conditional mutation or raise a sanitized ambiguity error."""
+        error = DrimeAmbiguousMutationError(
+            method,
+            endpoint,
+            status_code=status_code,
+            reconciliation_available=(
+                replay_safety is ReplaySafety.CONDITIONAL and reconcile is not None
+            ),
+        )
+        if replay_safety is not ReplaySafety.CONDITIONAL or reconcile is None:
+            raise error from None
+        try:
+            result = reconcile(error)
+        except Exception:  # noqa: BLE001
+            raise error from None
+        if result is None or (result.retry_safe and attempt >= self.max_retries):
+            raise error from None
+        return result
 
-        Args:
-            method: HTTP method
-            endpoint: API endpoint path
-            **kwargs: Additional arguments passed to httpx
+    def _handle_request_status_error(
+        self,
+        error_response: httpx.HTTPStatusError,
+        method: str,
+        endpoint: str,
+        replay_safety: ReplaySafety,
+        attempt: int,
+        reconcile: (
+            Callable[[DrimeAmbiguousMutationError], ReconciliationResult | None] | None
+        ),
+    ) -> tuple[bool, Any]:
+        """Apply retry policy to an HTTP error response."""
+        error, should_retry = self._handle_http_error(error_response, attempt)
+        status_code = error_response.response.status_code
 
-        Returns:
-            Response JSON data
+        if status_code == 429:
+            if should_retry and replay_safety.permits_automatic_retry:
+                delay = (
+                    error.retry_after
+                    if isinstance(error, DrimeRateLimitError)
+                    and error.retry_after is not None
+                    else self._calculate_retry_delay(attempt)
+                )
+                time.sleep(delay)
+                return True, None
+            if isinstance(error, DrimeRateLimitError):
+                error.retryable = False
+            raise error from error_response
 
-        Raises:
-            DrimeAPIError: If the request fails after all retries
+        if 500 <= status_code < 600 and not replay_safety.permits_automatic_retry:
+            resolution = self._resolve_ambiguous_mutation(
+                method,
+                endpoint,
+                replay_safety,
+                attempt,
+                reconcile,
+                status_code=status_code,
+            )
+            if resolution.retry_safe:
+                time.sleep(self._calculate_retry_delay(attempt))
+                return True, None
+            return False, resolution.response
+
+        if should_retry and replay_safety.permits_automatic_retry:
+            time.sleep(self._calculate_retry_delay(attempt))
+            return True, None
+        raise error from error_response
+
+    def _request(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        replay_safety: ReplaySafety | None = None,
+        reconcile: (
+            Callable[[DrimeAmbiguousMutationError], ReconciliationResult | None] | None
+        ) = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Make an API request using the provider contract's replay policy.
+
+        Parameters
+        ----------
+        method : str
+            HTTP method used for the request.
+        endpoint : str
+            API endpoint path.
+        replay_safety : ReplaySafety or None, optional
+            Explicit override for tests or specialized internal requests. When
+            omitted, the policy is resolved from the checked-in API contract.
+        reconcile : callable or None, optional
+            Callback used only for conditional mutations after an ambiguous failure.
+        **kwargs : Any
+            Additional arguments passed to ``httpx.Client.request``.
+
+        Returns
+        -------
+        Any
+            Decoded response JSON, or an empty dictionary for an empty response.
+
+        Raises
+        ------
+        DrimeAPIError
+            If the request fails or an unsafe mutation has an unknown outcome.
         """
         if not kwargs.pop("_skip_local_policy", False):
             self._enforce_local_policy(method, endpoint, kwargs)
+        params = kwargs.get("params")
+        effective_method = method
+        if isinstance(params, Mapping):
+            override = params.get("_method")
+            if isinstance(override, str):
+                effective_method = override
+        if replay_safety is None:
+            replay_safety = _get_replay_safety_registry().resolve(
+                effective_method, endpoint
+            )
+        else:
+            replay_safety = ReplaySafety(replay_safety)
+
         url = f"{self.api_url}/{endpoint.lstrip('/')}"
         last_exception: Exception | None = None
         client = self._get_client()
 
-        # Log the API request
         log_api_request(
             logger,
             method,
@@ -1124,11 +1342,8 @@ class DrimeClient(SharingMixin):
                 response = client.request(method, url, **kwargs)
                 response.raise_for_status()
 
-                # Check if response is JSON
                 content_type = response.headers.get("Content-Type", "")
                 if response.content and "application/json" not in content_type:
-                    # Server returned non-JSON response (likely HTML error page)
-                    # This often means authentication failed
                     if "text/html" in content_type:
                         raise DrimeAuthenticationError(
                             "Invalid API key. The stored API key is not valid.\n"
@@ -1139,49 +1354,46 @@ class DrimeClient(SharingMixin):
                         f"Unexpected response type: {content_type}"
                     )
 
-                # Try to parse JSON response
                 if response.content:
                     try:
                         return response.json()
-                    except ValueError as e:
-                        # Response is not valid JSON
+                    except ValueError as error:
                         raise DrimeInvalidResponseError(
                             "Invalid JSON response from server - "
                             "check your API key and network connection"
-                        ) from e
+                        ) from error
                 return {}
-
-            except httpx.HTTPStatusError as e:
-                error, should_retry = self._handle_http_error(e, attempt)
-                last_exception = error
-
+            except httpx.HTTPStatusError as error_response:
+                should_retry, result = self._handle_request_status_error(
+                    error_response,
+                    effective_method,
+                    endpoint,
+                    replay_safety,
+                    attempt,
+                    reconcile,
+                )
                 if should_retry:
-                    # Special handling for rate limits: use Retry-After header
-                    if isinstance(error, DrimeRateLimitError):
-                        delay = (
-                            error.retry_after
-                            if error.retry_after is not None
-                            else self._calculate_retry_delay(attempt)
-                        )
-                    else:
-                        delay = self._calculate_retry_delay(attempt)
-                    time.sleep(delay)
                     continue
-                raise error from e
+                return result
             except DrimeAPIError:
-                # Re-raise our own exceptions
-                # (don't retry authentication/permission errors)
                 raise
-            except httpx.RequestError as e:
-                error = _create_network_error(e, f"Request to {endpoint}")
+            except httpx.RequestError as request_error:
+                error = _create_network_error(request_error, f"Request to {endpoint}")
                 last_exception = error
-                if self._should_retry(error, attempt):
-                    delay = self._calculate_retry_delay(attempt)
-                    time.sleep(delay)
-                    continue
-                raise error from e
+                if replay_safety.permits_automatic_retry:
+                    if self._should_retry(error, attempt, replay_safety):
+                        time.sleep(self._calculate_retry_delay(attempt))
+                        continue
+                    raise error from request_error
 
-        # If we get here, we've exhausted all retries
+                resolution = self._resolve_ambiguous_mutation(
+                    effective_method, endpoint, replay_safety, attempt, reconcile
+                )
+                if resolution.retry_safe:
+                    time.sleep(self._calculate_retry_delay(attempt))
+                    continue
+                return resolution.response
+
         if last_exception:
             raise last_exception
         raise DrimeAPIError("Request failed after all retry attempts")
@@ -1495,6 +1707,311 @@ class DrimeClient(SharingMixin):
                 f"Could not persist multipart session: {persistence_error}"
             ) from persistence_error
 
+    def _reconcile_multipart_registration(
+        self,
+        *,
+        file_name: str,
+        key: str,
+        file_size: int,
+        workspace_id: int,
+        parent_id: int | None,
+        last_modified: int | None,
+        file_hash: str | None,
+    ) -> ReconciliationResult | None:
+        """Find an exact registered entry or establish absence from a full listing."""
+        root_folder_id = get_root_folder_id(config.execution_policy)
+        target_parent_id = parent_id
+        if root_folder_id is not None and target_parent_id in (None, 0):
+            target_parent_id = root_folder_id
+        listing_parent_id = target_parent_id if target_parent_id is not None else 0
+
+        entries: list[dict[str, Any]] = []
+        expected_total: int | None = None
+        expected_last_page: int | None = None
+        seen_entry_ids: set[int] = set()
+        expected_per_page: int | None = None
+        for page in range(1, MAX_MULTIPART_RECONCILIATION_PAGES + 1):
+            response = self.get_file_entries(
+                per_page=MULTIPART_RECONCILIATION_PAGE_SIZE,
+                page=page,
+                parent_ids=[listing_parent_id],
+                workspace_id=workspace_id,
+            )
+            parsed_page = _parse_multipart_listing_page(response, page)
+            if parsed_page is None:
+                return None
+            page_entries, last_page, per_page, total = parsed_page
+            if page == 1:
+                expected_total = total
+                expected_last_page = last_page
+                expected_per_page = per_page
+                if (
+                    last_page != max(1, math.ceil(total / per_page))
+                    or last_page > MAX_MULTIPART_RECONCILIATION_PAGES
+                ):
+                    return None
+            elif (
+                total != expected_total
+                or last_page != expected_last_page
+                or per_page != expected_per_page
+            ):
+                return None
+
+            expected_count = min(
+                per_page,
+                max(0, total - (page - 1) * per_page),
+            )
+            if len(page_entries) != expected_count or not all(
+                isinstance(entry, dict) for entry in page_entries
+            ):
+                return None
+            for entry in page_entries:
+                entry_id = entry.get("id")
+                if (
+                    type(entry_id) is not int
+                    or entry_id <= 0
+                    or entry_id in seen_entry_ids
+                ):
+                    return None
+                seen_entry_ids.add(entry_id)
+                entry_parent_id = entry.get("parent_id")
+                if "parent_id" in entry and (
+                    entry_parent_id != target_parent_id
+                    and not (
+                        target_parent_id in (None, 0) and entry_parent_id in (None, 0)
+                    )
+                ):
+                    return None
+                entry_workspace_id = entry.get("workspace_id")
+                if "workspace_id" in entry and (
+                    entry_workspace_id != workspace_id
+                    and not (workspace_id == 0 and entry_workspace_id is None)
+                ):
+                    return None
+            entries.extend(page_entries)
+            if page == last_page:
+                break
+        else:
+            return None
+
+        target_names = {file_name, key.rsplit("/", 1)[-1]}
+        folded_target_names = {name.casefold() for name in target_names}
+        same_name_entries = [
+            entry
+            for entry in entries
+            if _multipart_entry_name_matches(entry, folded_target_names)
+        ]
+        if not same_name_entries:
+            return ReconciliationResult(retry_safe=True)
+
+        matches: list[dict[str, Any]] = []
+        for entry in same_name_entries:
+            if entry.get("type") == "folder":
+                continue
+            if type(entry.get("file_size")) is not int:
+                continue
+            if entry["file_size"] != file_size:
+                continue
+            if file_hash is not None and entry.get("file_hash") != file_hash:
+                continue
+            if last_modified is not None and (
+                entry.get("client_last_modified") != last_modified
+            ):
+                continue
+            entry_id = entry.get("id")
+            if type(entry_id) is not int or entry_id <= 0:
+                continue
+            matches.append(entry)
+
+        if len(matches) == 1:
+            return ReconciliationResult(
+                retry_safe=False,
+                response={"status": "success", "fileEntry": matches[0]},
+            )
+        return None
+
+    def _complete_multipart_storage(
+        self,
+        *,
+        file_path: Path,
+        state: dict[str, Any],
+        state_path: Path,
+        resuming: bool,
+        num_parts: int,
+        chunk_size: int,
+        file_size: int,
+        progress_callback: Callable[[int, int], None] | None,
+    ) -> None:
+        """Upload missing parts and persist the storage-completed phase."""
+        key = state["key"]
+        upload_id = state["uploadId"]
+        uploaded_parts: dict[int, dict[str, Any]] = {}
+        if resuming:
+            parts_response = self._request(
+                "POST",
+                "/s3/multipart/get-uploaded-parts",
+                json={"key": key, "uploadId": upload_id},
+            )
+            if not isinstance(parts_response, dict):
+                raise DrimeUploadError("Invalid multipart get-uploaded-parts response")
+            uploaded_parts = _normalize_uploaded_parts(
+                parts_response.get("parts"),
+                num_parts=num_parts,
+                chunk_size=chunk_size,
+                file_size=file_size,
+            )
+
+        bytes_uploaded = sum(
+            min(chunk_size, file_size - (part_number - 1) * chunk_size)
+            for part_number in uploaded_parts
+        )
+        if progress_callback and bytes_uploaded:
+            progress_callback(bytes_uploaded, file_size)
+
+        missing_parts = [
+            part_number
+            for part_number in range(1, num_parts + 1)
+            if part_number not in uploaded_parts
+        ]
+        with open(file_path, "rb") as file:
+            for batch_start in range(
+                0, len(missing_parts), MULTIPART_PART_SIGN_BATCH_SIZE
+            ):
+                part_numbers = missing_parts[
+                    batch_start : batch_start + MULTIPART_PART_SIGN_BATCH_SIZE
+                ]
+                sign_response = self._request(
+                    "POST",
+                    "/s3/multipart/batch-sign-part-urls",
+                    json={
+                        "key": key,
+                        "uploadId": upload_id,
+                        "partNumbers": part_numbers,
+                    },
+                )
+                if not isinstance(sign_response, dict):
+                    raise DrimeUploadError("Invalid multipart sign-parts response")
+                signed_urls = {
+                    item["partNumber"]: item["url"]
+                    for item in sign_response.get("urls", [])
+                }
+
+                for part_number in part_numbers:
+                    offset = (part_number - 1) * chunk_size
+                    expected_size = min(chunk_size, file_size - offset)
+                    file.seek(offset)
+                    chunk = file.read(expected_size)
+                    if len(chunk) != expected_size:
+                        raise DrimeUploadError("File changed during multipart upload")
+
+                    signed_url = signed_urls.get(part_number)
+                    if not signed_url:
+                        raise DrimeUploadError(f"No signed URL for part {part_number}")
+                    response = self._s3_request_with_retry(
+                        method="PUT",
+                        url=signed_url,
+                        content=chunk,
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "Content-Length": str(len(chunk)),
+                        },
+                        context=f"S3 multipart upload part {part_number}",
+                    )
+                    etag = _normalize_multipart_etag(
+                        response.headers.get("ETag"), part_number
+                    )
+                    uploaded_parts[part_number] = {
+                        "PartNumber": part_number,
+                        "ETag": etag,
+                    }
+                    bytes_uploaded += len(chunk)
+                    if progress_callback:
+                        progress_callback(bytes_uploaded, file_size)
+
+        current_stat = file_path.stat()
+        identity = state["identity"]
+        if (
+            current_stat.st_size != identity["fileSize"]
+            or current_stat.st_mtime_ns != identity["fileMtimeNs"]
+        ):
+            raise DrimeUploadError("File changed during multipart upload")
+
+        ordered_parts = [
+            uploaded_parts[part_number] for part_number in range(1, num_parts + 1)
+        ]
+        self._request(
+            "POST",
+            "/s3/multipart/complete",
+            json={"key": key, "uploadId": upload_id, "parts": ordered_parts},
+        )
+        state["phase"] = "storage_completed"
+        _save_multipart_state(state_path, state)
+
+    def _register_multipart_entry(
+        self,
+        *,
+        state: dict[str, Any],
+        state_path: Path,
+        entry_data: dict[str, Any],
+        registration_was_pending: bool,
+        reconcile: Callable[[DrimeAmbiguousMutationError], ReconciliationResult | None],
+    ) -> Any:
+        """Reconcile a pending entry registration before any replay."""
+        registration_response: Any = None
+        if registration_was_pending:
+            try:
+                reconciliation = reconcile(
+                    DrimeAmbiguousMutationError(
+                        "POST",
+                        "/s3/entries",
+                        reconciliation_available=True,
+                    )
+                )
+            except DrimeAPIError:
+                raise DrimeAmbiguousMutationError(
+                    "POST",
+                    "/s3/entries",
+                    reconciliation_available=True,
+                ) from None
+            if reconciliation is None:
+                raise DrimeAmbiguousMutationError(
+                    "POST",
+                    "/s3/entries",
+                    reconciliation_available=True,
+                )
+            if not reconciliation.retry_safe:
+                if reconciliation.response is None:
+                    raise DrimeAmbiguousMutationError(
+                        "POST",
+                        "/s3/entries",
+                        reconciliation_available=True,
+                    )
+                registration_response = reconciliation.response
+
+        if state["phase"] != "registration_pending":
+            state["phase"] = "registration_pending"
+            _save_multipart_state(state_path, state)
+
+        if registration_response is None:
+            registration_response = self._request(
+                "POST",
+                "/s3/entries",
+                replay_safety=ReplaySafety.CONDITIONAL,
+                reconcile=reconcile,
+                json=entry_data,
+            )
+        file_entry = (
+            registration_response.get("fileEntry", registration_response)
+            if isinstance(registration_response, dict)
+            else None
+        )
+        entry_id = file_entry.get("id") if isinstance(file_entry, dict) else None
+        if type(entry_id) is int and entry_id > 0:
+            state["phase"] = "registered"
+            state["entryId"] = entry_id
+            _save_multipart_state(state_path, state)
+        return registration_response
+
     def upload_file_multipart(
         self,
         file_path: Path,
@@ -1510,8 +2027,10 @@ class DrimeClient(SharingMixin):
         """Upload a large file with persistent multipart resume support.
 
         Multipart session identifiers are stored under the local pydrime config
-        directory. A retry for the same file and destination checks the server for
-        completed parts, uploads only missing ranges, and completes the merged list.
+        Multipart session identifiers are stored under the local pydrime config
+        directory. Retries resume missing storage parts. Once storage is complete,
+        registration is reconciled against a complete listing before replay. An
+        ambiguous or incomplete outcome preserves the session state.
 
         Args:
             file_path: Local path to the file.
@@ -1528,6 +2047,8 @@ class DrimeClient(SharingMixin):
             Upload response data.
 
         Raises:
+            DrimeAmbiguousMutationError: If registration cannot be reconciled safely.
+            DrimeFileNotFoundError: If the local file does not exist.
             DrimeUploadError: If the multipart session or upload fails.
         """
         import math
@@ -1548,6 +2069,10 @@ class DrimeClient(SharingMixin):
         file_name = file_path.name
         extension = file_path.suffix.lstrip(".")
         num_parts = math.ceil(file_size / chunk_size)
+        if num_parts > MAX_MULTIPART_PARTS:
+            raise DrimeUploadError(
+                f"Multipart upload exceeds the {MAX_MULTIPART_PARTS:,}-part limit"
+            )
         normalized_relative_path = relative_path or ""
         identity = {
             "apiUrl": self.api_url,
@@ -1602,120 +2127,25 @@ class DrimeClient(SharingMixin):
                 upload_id = state["uploadId"]
                 key = state["key"]
 
-            if state["phase"] != "completed":
-                uploaded_parts: dict[int, dict[str, Any]] = {}
-                if resuming:
-                    parts_response = self._request(
-                        "POST",
-                        "/s3/multipart/get-uploaded-parts",
-                        json={"key": key, "uploadId": upload_id},
-                    )
-                    if not isinstance(parts_response, dict):
-                        raise DrimeUploadError(
-                            "Invalid multipart get-uploaded-parts response"
-                        )
-                    uploaded_parts = _normalize_uploaded_parts(
-                        parts_response.get("parts"),
-                        num_parts=num_parts,
-                        chunk_size=chunk_size,
-                        file_size=file_size,
-                    )
-
-                bytes_uploaded = sum(
-                    min(chunk_size, file_size - (part_number - 1) * chunk_size)
-                    for part_number in uploaded_parts
+            registration_was_pending = state["phase"] == "registration_pending"
+            if state["phase"] == "registered":
+                entry_response = self.get_file_entry(
+                    state["entryId"], workspace_id=workspace_id
                 )
-                if progress_callback and bytes_uploaded:
-                    progress_callback(bytes_uploaded, file_size)
+                state_path.unlink(missing_ok=True)
+                return entry_response
 
-                missing_parts = [
-                    part_number
-                    for part_number in range(1, num_parts + 1)
-                    if part_number not in uploaded_parts
-                ]
-                with open(file_path, "rb") as file:
-                    for batch_start in range(
-                        0, len(missing_parts), MULTIPART_PART_SIGN_BATCH_SIZE
-                    ):
-                        part_numbers = missing_parts[
-                            batch_start : batch_start + MULTIPART_PART_SIGN_BATCH_SIZE
-                        ]
-                        sign_response = self._request(
-                            "POST",
-                            "/s3/multipart/batch-sign-part-urls",
-                            json={
-                                "key": key,
-                                "uploadId": upload_id,
-                                "partNumbers": part_numbers,
-                            },
-                        )
-                        if not isinstance(sign_response, dict):
-                            raise DrimeUploadError(
-                                "Invalid multipart sign-parts response"
-                            )
-                        signed_urls = {
-                            item["partNumber"]: item["url"]
-                            for item in sign_response.get("urls", [])
-                        }
-
-                        for part_number in part_numbers:
-                            offset = (part_number - 1) * chunk_size
-                            expected_size = min(chunk_size, file_size - offset)
-                            file.seek(offset)
-                            chunk = file.read(expected_size)
-                            if len(chunk) != expected_size:
-                                raise DrimeUploadError(
-                                    "File changed during multipart upload"
-                                )
-
-                            signed_url = signed_urls.get(part_number)
-                            if not signed_url:
-                                raise DrimeUploadError(
-                                    f"No signed URL for part {part_number}"
-                                )
-                            response = self._s3_request_with_retry(
-                                method="PUT",
-                                url=signed_url,
-                                content=chunk,
-                                headers={
-                                    "Content-Type": "application/octet-stream",
-                                    "Content-Length": str(len(chunk)),
-                                },
-                                context=f"S3 multipart upload part {part_number}",
-                            )
-                            etag = _normalize_multipart_etag(
-                                response.headers.get("ETag"), part_number
-                            )
-                            uploaded_parts[part_number] = {
-                                "PartNumber": part_number,
-                                "ETag": etag,
-                            }
-                            bytes_uploaded += len(chunk)
-                            if progress_callback:
-                                progress_callback(bytes_uploaded, file_size)
-
-                current_stat = file_path.stat()
-                if (
-                    current_stat.st_size != identity["fileSize"]
-                    or current_stat.st_mtime_ns != identity["fileMtimeNs"]
-                ):
-                    raise DrimeUploadError("File changed during multipart upload")
-
-                ordered_parts = [
-                    uploaded_parts[part_number]
-                    for part_number in range(1, num_parts + 1)
-                ]
-                self._request(
-                    "POST",
-                    "/s3/multipart/complete",
-                    json={
-                        "key": key,
-                        "uploadId": upload_id,
-                        "parts": ordered_parts,
-                    },
+            if state["phase"] == "uploading":
+                self._complete_multipart_storage(
+                    file_path=file_path,
+                    state=state,
+                    state_path=state_path,
+                    resuming=resuming,
+                    num_parts=num_parts,
+                    chunk_size=chunk_size,
+                    file_size=file_size,
+                    progress_callback=progress_callback,
                 )
-                state["phase"] = "completed"
-                _save_multipart_state(state_path, state)
 
             entry_data: dict[str, Any] = {
                 "clientMime": mime_type,
@@ -1730,13 +2160,30 @@ class DrimeClient(SharingMixin):
             if parent_id is not None:
                 entry_data["parentId"] = parent_id
 
-            entry_response = self._request(
-                "POST",
-                "/s3/entries",
-                json=entry_data,
+            def reconcile_registration(
+                _error: DrimeAmbiguousMutationError,
+            ) -> ReconciliationResult | None:
+                return self._reconcile_multipart_registration(
+                    file_name=file_name,
+                    key=key,
+                    file_size=file_size,
+                    workspace_id=workspace_id,
+                    parent_id=parent_id,
+                    last_modified=last_modified,
+                    file_hash=file_hash,
+                )
+
+            entry_response = self._register_multipart_entry(
+                state=state,
+                state_path=state_path,
+                entry_data=entry_data,
+                registration_was_pending=registration_was_pending,
+                reconcile=reconcile_registration,
             )
             state_path.unlink(missing_ok=True)
             return entry_response
+        except DrimeAmbiguousMutationError:
+            raise
         except Exception as error:
             raise DrimeUploadError(f"Multipart upload failed: {error}") from error
 

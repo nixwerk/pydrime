@@ -10,6 +10,7 @@ from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
 from ..models import FileEntriesResult, FileEntry
+from ..operations import OperationRunner
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from ..utils import glob_match, is_glob_pattern
@@ -87,6 +88,7 @@ def ls(
 
     try:
         client = DrimeClient(api_key=api_key)
+        runner = OperationRunner(client=client)
 
         # Use default workspace if none specified
         workspace = (
@@ -171,7 +173,7 @@ def ls(
         # Remove None values
         params = {k: v for k, v in params.items() if v is not None}
 
-        result = client.get_file_entries(**params)
+        result = runner.run("entry.list", params)
 
         # Parse the response into our data model
         file_entries = FileEntriesResult.from_api_response(result)
@@ -195,8 +197,9 @@ def ls(
             while folders_to_process:
                 folder = folders_to_process.pop(0)
                 try:
-                    sub_result = client.get_file_entries(
-                        parent_ids=[folder.id], workspace_id=workspace
+                    sub_result = runner.run(
+                        "entry.list",
+                        {"parent_ids": [folder.id], "workspace_id": workspace},
                     )
                     sub_entries = FileEntriesResult.from_api_response(sub_result)
                     all_entries.extend(sub_entries.entries)

@@ -68,7 +68,7 @@ class SharingMixin:
         """
         endpoint = f"/file-entries/{entry_id}/unshare"
         data = {"userId": user_id}
-        return self._request("DELETE", endpoint, json=data)
+        return self._request("POST", endpoint, json=data)
 
     def get_shareable_link(self, entry_id: int) -> Any:
         """Retrieve shareable link for specified entry.

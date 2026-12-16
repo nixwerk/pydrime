@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 
 class DrimeAPIError(Exception):
@@ -145,6 +146,56 @@ class DrimeRateLimitError(DrimeAPIError):
     """
 
 
+class DrimeAmbiguousMutationError(DrimeAPIError):
+    """The server-side outcome of a mutation could not be determined.
+
+    Parameters
+    ----------
+    method : str
+        HTTP method used for the request.
+    endpoint : str
+        API endpoint. Query strings and fragments are removed before storage.
+    status_code : int or None, optional
+        HTTP status received, when the ambiguity came from a server response.
+    reconciliation_available : bool, optional
+        Whether a caller supplied a reconciliation strategy.
+    """
+
+    code = "ambiguous_mutation"
+
+    def __init__(
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        status_code: int | None = None,
+        reconciliation_available: bool = False,
+    ) -> None:
+        parsed_endpoint = urlsplit(endpoint).path
+        safe_endpoint = parsed_endpoint or "/"
+        if not safe_endpoint.startswith("/"):
+            safe_endpoint = f"/{safe_endpoint}"
+        self.method = method.upper()
+        self.endpoint = safe_endpoint
+        self.reconciliation_available = reconciliation_available
+        status = f" (HTTP {status_code})" if status_code is not None else ""
+        message = (
+            f"Outcome of {self.method} {safe_endpoint}{status} is unknown; "
+            "automatic replay was not attempted."
+        )
+        super().__init__(
+            message,
+            status_code=status_code,
+            details={
+                "method": self.method,
+                "endpoint": safe_endpoint,
+                "outcome": "unknown",
+                "automatic_replay": "not_attempted",
+                "reconciliation_available": reconciliation_available,
+            },
+        )
+
+
 class DrimeNetworkError(DrimeAPIError):
     """Exception raised for network-related errors.
 
@@ -204,6 +255,10 @@ class PostUploadVerificationError(DrimeUploadError):
         Raw response returned by the upload operation.
     cause : BaseException
         Original error raised while requesting or interpreting verification.
+    evidence_persisted : bool or None, optional
+        Whether durable evidence was recorded for the uploaded entry.
+    evidence_error : str or None, optional
+        Generic explanation when durable evidence could not be recorded.
     """
 
     def __init__(
@@ -213,15 +268,19 @@ class PostUploadVerificationError(DrimeUploadError):
         local_sha256: str,
         upload_response: Mapping[str, Any],
         cause: BaseException,
+        evidence_persisted: bool | None = None,
+        evidence_error: str | None = None,
     ) -> None:
         super().__init__(
             f"Upload succeeded for entry {entry_id}, but "
-            f"integrity verification failed: {cause}"
+            "integrity verification request failed."
         )
         self.entry_id = entry_id
         self.local_sha256 = local_sha256
         self.upload_response = upload_response
         self.cause = cause
+        self.evidence_persisted = evidence_persisted
+        self.evidence_error = evidence_error
 
 
 class DrimeDownloadError(DrimeAPIError):

@@ -7,6 +7,8 @@ import click
 from ..api import DrimeClient
 from ..config import config
 from ..exceptions import DrimeAPIError, DrimeNotFoundError
+from ..models import FileEntry
+from ..operations import OperationRunner
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from ..utils import parse_iso_timestamp
@@ -30,7 +32,6 @@ def stat(ctx: Any, identifier: str) -> None:
         pydrime stat NDgwNDI0Nzk2fA          # By hash
         pydrime stat "My Documents"          # Folder by name
     """
-    from ..download_helpers import get_entry_from_hash, resolve_identifier_to_hash
 
     api_key = ctx.obj.get("api_key")
     out: OutputFormatter = ctx.obj["out"]
@@ -46,21 +47,16 @@ def stat(ctx: Any, identifier: str) -> None:
             config.execution_policy
         )
         workspace = config.get_default_workspace() or 0
-
-        # Resolve identifier to hash (supports paths, names, IDs, hashes)
-        hash_value = resolve_identifier_to_hash(
-            client, identifier, current_folder, workspace, out
+        runner = OperationRunner(client=client)
+        entry_data = runner.run(
+            "file.stat",
+            {
+                "identifier": identifier,
+                "parent_id": current_folder,
+                "workspace_id": workspace,
+            },
         )
-
-        if not hash_value:
-            out.error(f"Entry not found: {identifier}")
-            ctx.exit(1)
-            return  # For type checker
-
-        # Get the entry details
-        entry = get_entry_from_hash(
-            client, hash_value, identifier, out, workspace_id=workspace
-        )
+        entry = FileEntry.from_dict(entry_data)
 
         if not entry:
             ctx.exit(1)

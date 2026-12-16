@@ -90,3 +90,17 @@ class TestShareableLinkOperations:
         mock_request.assert_called_once_with(
             "DELETE", "/file-entries/123/shareable-link"
         )
+
+    @patch("pydrime.api.DrimeClient._request")
+    def test_unshare_entry_uses_documented_post_request(self, mock_request):
+        """Assert unsharing uses the documented method, path, and body."""
+        response = {"status": "success", "users": []}
+        mock_request.return_value = response
+        client = DrimeClient(api_key="test_key")
+
+        assert client.unshare_entry(123, 456) == response
+        mock_request.assert_called_once_with(
+            "POST",
+            "/file-entries/123/unshare",
+            json={"userId": 456},
+        )

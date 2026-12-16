@@ -148,6 +148,12 @@ COMMAND_REQUIREMENTS: dict[str, CommandRequirements] = {
         frozenset({Action.READ, Action.WRITE, Action.MKDIR}),
     ),
     "download": _ENTRY_READ,
+    "index build": _ENTRY_READ,
+    "index refresh": _ENTRY_READ,
+    "index search": _USER_READ,
+    "index status": _USER_READ,
+    "index diff": _USER_READ,
+    "index export": _USER_READ,
     "sync": CommandRequirements(
         frozenset({"files.read", "files.write", "folders.read", "folders.write"}),
         frozenset(
@@ -169,6 +175,9 @@ COMMAND_REQUIREMENTS: dict[str, CommandRequirements] = {
 # included in the capability report so callers do not mistake omission for support.
 CAPABILITY_EXEMPT_COMMANDS: dict[str, str] = {
     "init": "Interactive credential setup is outside the runtime capability contract.",
+    "operations list": "Operation metadata discovery does not call Drime APIs.",
+    "operations show": "Operation metadata discovery does not call Drime APIs.",
+    "mcp": "Optional read-only MCP server; tool operations enforce their own policy.",
     "profile create": "Local profile configuration does not call Drime APIs.",
     "profile list": "Local profile inspection does not call Drime APIs.",
     "profile show": "Local profile inspection does not call Drime APIs.",

@@ -2,8 +2,16 @@
 
 from .api import DrimeClient
 from .integrity import IntegrityService, IntegrityStatus, IntegrityVerification
+from .index_store import IndexStore, IndexStoreError, InventoryEntry, InventoryScan
+from .integrity_evidence import (
+    IntegrityEvidence,
+    IntegrityEvidenceStore,
+    IntegrityVerificationSource,
+    IntegrityEvidenceStoreError,
+)
 from .exceptions import (
     DrimeAPIError,
+    DrimeAmbiguousMutationError,
     DrimeAuthenticationError,
     DrimeConfigError,
     DrimeDownloadError,
@@ -17,7 +25,35 @@ from .exceptions import (
     PostUploadVerificationError,
 )
 from .file_entries_manager import FileEntriesManager
-from .verified_upload import VerifiedUploadResult, VerifiedUploadService
+from .verified_upload import (
+    VerifiedUploadOutcome,
+    VerifiedUploadResult,
+    VerifiedUploadService,
+    VerifiedUploadStatus,
+)
+from .workflows import (
+    BackupAuditItem,
+    BackupAuditReport,
+    BackupAuditRequest,
+    BackupAuditStatus,
+    BackupAuditWorkflow,
+    CleanupApplyResult,
+    CleanupApplyStatus,
+    CleanupPlan,
+    CleanupPlanItem,
+    CleanupPlanRequest,
+    CleanupPlanWorkflow,
+    UploadVerifyShareRequest,
+    UploadVerifyShareResult,
+    UploadVerifyShareStatus,
+    UploadVerifyShareWorkflow,
+)
+from .download_verification import (
+    VerifiedDownloadRequest,
+    VerifiedDownloadResult,
+    VerifiedDownloadStatus,
+    VerifiedDownloadWorkflow,
+)
 from .utils import (
     RemoteFileVerificationResult,
     calculate_drime_hash,
@@ -28,7 +64,19 @@ from .utils import (
 )
 
 __all__ = [
+    "BackupAuditItem",
+    "BackupAuditReport",
+    "BackupAuditRequest",
+    "BackupAuditStatus",
+    "BackupAuditWorkflow",
+    "CleanupApplyResult",
+    "CleanupApplyStatus",
+    "CleanupPlan",
+    "CleanupPlanItem",
+    "CleanupPlanRequest",
+    "CleanupPlanWorkflow",
     "DrimeAPIError",
+    "DrimeAmbiguousMutationError",
     "DrimeAuthenticationError",
     "DrimeClient",
     "DrimeConfigError",
@@ -41,13 +89,31 @@ __all__ = [
     "DrimeRateLimitError",
     "DrimeUploadError",
     "FileEntriesManager",
+    "IndexStore",
+    "IndexStoreError",
+    "IntegrityEvidence",
+    "IntegrityEvidenceStore",
+    "IntegrityEvidenceStoreError",
     "IntegrityService",
     "IntegrityStatus",
     "IntegrityVerification",
+    "IntegrityVerificationSource",
+    "InventoryEntry",
+    "InventoryScan",
     "PostUploadVerificationError",
     "RemoteFileVerificationResult",
+    "UploadVerifyShareRequest",
+    "UploadVerifyShareResult",
+    "UploadVerifyShareStatus",
+    "UploadVerifyShareWorkflow",
+    "VerifiedDownloadRequest",
+    "VerifiedDownloadResult",
+    "VerifiedDownloadStatus",
+    "VerifiedDownloadWorkflow",
+    "VerifiedUploadOutcome",
     "VerifiedUploadResult",
     "VerifiedUploadService",
+    "VerifiedUploadStatus",
     "calculate_drime_hash",
     "decode_drime_hash",
     "format_size",

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import Mock
 
 import pytest
 
 from pydrime.api import DrimeClient
-from pydrime.exceptions import DrimeUploadError
+from pydrime.exceptions import DrimeAmbiguousMutationError, DrimeUploadError
+from pydrime.transport import ReplaySafety
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +252,66 @@ class TestMultipartUploadContract:
         assert old_state.exists()
         assert len(list((tmp_path / "multipart").glob("*.json"))) == 1
 
-    def test_completed_session_retries_entry_registration(self, tmp_path):
+    def test_reconciliation_paginates_before_reporting_a_match(self):
+        client = DrimeClient(api_key="test_key")
+        first_page = [
+            {
+                "id": entry_id,
+                "name": f"existing-{entry_id}",
+                "file_size": 1,
+                "parent_id": 7,
+                "workspace_id": 3,
+                "type": "file",
+            }
+            for entry_id in range(1, 101)
+        ]
+        target_entry = {
+            "id": 101,
+            "name": "payload.bin",
+            "file_name": "payload.bin",
+            "file_size": 1,
+            "parent_id": 7,
+            "workspace_id": 3,
+            "client_last_modified": 42,
+            "type": "file",
+        }
+        client.get_file_entries = Mock(
+            side_effect=[
+                {
+                    "data": first_page,
+                    "current_page": 1,
+                    "last_page": 2,
+                    "per_page": 100,
+                    "total": 101,
+                },
+                {
+                    "data": [target_entry],
+                    "current_page": 2,
+                    "last_page": 2,
+                    "per_page": 100,
+                    "total": 101,
+                },
+            ]
+        )
+
+        result = client._reconcile_multipart_registration(
+            file_name="payload.bin",
+            key="storage/payload.bin",
+            file_size=1,
+            workspace_id=3,
+            parent_id=7,
+            last_modified=42,
+            file_hash=None,
+        )
+
+        assert result is not None
+        assert result.response["fileEntry"]["id"] == 101
+        pages = [call.kwargs["page"] for call in client.get_file_entries.call_args_list]
+        assert pages == [1, 2]
+
+    def test_completed_session_retries_registration_only_after_complete_absence(
+        self, tmp_path
+    ):
         file_path = tmp_path / "payload.bin"
         file_path.write_bytes(b"x")
         client = DrimeClient(api_key="test_key")
@@ -268,6 +329,15 @@ class TestMultipartUploadContract:
         with pytest.raises(DrimeUploadError, match="registration interrupted"):
             client.upload_file_multipart(file_path, chunk_size=1)
 
+        client.get_file_entries = Mock(
+            return_value={
+                "data": [],
+                "current_page": 1,
+                "last_page": 1,
+                "per_page": 100,
+                "total": 0,
+            }
+        )
         client._request = Mock(return_value={"status": "success"})
         result = client.upload_file_multipart(file_path, chunk_size=1)
 
@@ -275,4 +345,152 @@ class TestMultipartUploadContract:
         assert [call.args[1] for call in client._request.call_args_list] == [
             "/s3/entries"
         ]
+        assert (
+            client._request.call_args.kwargs["replay_safety"]
+            == ReplaySafety.CONDITIONAL
+        )
+        reconcile = client._request.call_args.kwargs["reconcile"]
+        reconciliation = reconcile(DrimeAmbiguousMutationError("POST", "/s3/entries"))
+        assert reconciliation is not None and reconciliation.retry_safe
+        assert client._s3_request_with_retry.call_count == 1
+        assert client.get_file_entries.call_count == 2
+        assert all(
+            call.kwargs
+            == {
+                "per_page": 100,
+                "page": 1,
+                "parent_ids": [0],
+                "workspace_id": 0,
+            }
+            for call in client.get_file_entries.call_args_list
+        )
+        assert not list((tmp_path / "multipart").glob("*.json"))
+
+    def test_pending_registration_reconciles_exact_target_without_reuploading(
+        self, tmp_path
+    ):
+        file_path = tmp_path / "payload.bin"
+        file_path.write_bytes(b"x")
+        client = DrimeClient(api_key="test_key")
+        client._detect_mime_type = Mock(return_value="application/octet-stream")
+        client._request = Mock(
+            side_effect=[
+                {"uploadId": "upload-1", "key": "remote-key"},
+                {"urls": [{"partNumber": 1, "url": "https://s3.test/1"}]},
+                {},
+                DrimeAmbiguousMutationError("POST", "/s3/entries"),
+            ]
+        )
+        client._s3_request_with_retry = Mock(return_value=self._response("part-one"))
+
+        with pytest.raises(DrimeAmbiguousMutationError):
+            client.upload_file_multipart(
+                file_path,
+                chunk_size=1,
+                last_modified=42,
+                preserve_mtime=False,
+            )
+
+        client.get_file_entries = Mock(
+            return_value={
+                "data": [
+                    {
+                        "id": 123,
+                        "name": "payload.bin",
+                        "file_name": "payload.bin",
+                        "file_size": 1,
+                        "parent_id": None,
+                        "workspace_id": 0,
+                        "client_last_modified": 42,
+                        "type": "file",
+                    }
+                ],
+                "current_page": 1,
+                "last_page": 1,
+                "per_page": 100,
+                "total": 1,
+            }
+        )
+        client._request = Mock()
+        client._s3_request_with_retry = Mock()
+
+        result = client.upload_file_multipart(
+            file_path,
+            chunk_size=1,
+            last_modified=42,
+            preserve_mtime=False,
+        )
+
+        assert result["fileEntry"]["id"] == 123
+        client._request.assert_not_called()
+        client._s3_request_with_retry.assert_not_called()
+        client.get_file_entries.assert_called_once_with(
+            per_page=100,
+            page=1,
+            parent_ids=[0],
+            workspace_id=0,
+        )
+        assert not list((tmp_path / "multipart").glob("*.json"))
+
+    def test_incomplete_registration_listing_preserves_pending_state(self, tmp_path):
+        file_path = tmp_path / "payload.bin"
+        file_path.write_bytes(b"x")
+        client = DrimeClient(api_key="test_key")
+        client._detect_mime_type = Mock(return_value="application/octet-stream")
+        client._request = Mock(
+            side_effect=[
+                {"uploadId": "upload-1", "key": "remote-key"},
+                {"urls": [{"partNumber": 1, "url": "https://s3.test/1"}]},
+                {},
+                DrimeAmbiguousMutationError("POST", "/s3/entries"),
+            ]
+        )
+        client._s3_request_with_retry = Mock(return_value=self._response("part-one"))
+
+        with pytest.raises(DrimeAmbiguousMutationError):
+            client.upload_file_multipart(
+                file_path,
+                chunk_size=1,
+                last_modified=42,
+                preserve_mtime=False,
+            )
+
+        client.get_file_entries = Mock(
+            return_value={
+                "data": [],
+                "current_page": 1,
+                "last_page": 1,
+                "per_page": 100,
+            }
+        )
+        client._request = Mock()
+        client._s3_request_with_retry = Mock()
+
+        with pytest.raises(DrimeAmbiguousMutationError):
+            client.upload_file_multipart(
+                file_path,
+                chunk_size=1,
+                last_modified=42,
+                preserve_mtime=False,
+            )
+
+        client._request.assert_not_called()
+        state_path = next((tmp_path / "multipart").glob("*.json"))
+        assert json.loads(state_path.read_text(encoding="utf-8"))["phase"] == (
+            "registration_pending"
+        )
+
+    def test_multipart_part_limit_is_checked_before_remote_work(self, tmp_path):
+        file_path = tmp_path / "large.bin"
+        with file_path.open("wb") as file:
+            file.truncate(10_001)
+        client = DrimeClient(api_key="test_key")
+        client._request = Mock()
+        client._s3_request_with_retry = Mock()
+
+        with pytest.raises(DrimeUploadError, match="10,000-part limit"):
+            client.upload_file_multipart(file_path, chunk_size=1)
+
+        client._request.assert_not_called()
+        client._s3_request_with_retry.assert_not_called()
         assert not list((tmp_path / "multipart").glob("*.json"))

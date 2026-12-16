@@ -15,6 +15,7 @@ from pydrime.exceptions import (
     DrimeRateLimitError,
     DrimeUploadError,
 )
+from pydrime.transport import ReplaySafety
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +79,7 @@ class TestAPIRequest:
         mock_request.return_value = mock_response
 
         client = DrimeClient(api_key="test_key")
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"data": "test"}
         mock_request.assert_called_once()
@@ -94,7 +95,7 @@ class TestAPIRequest:
         mock_request.return_value = mock_response
 
         client = DrimeClient(api_key="test_key")
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {}
 
@@ -112,7 +113,7 @@ class TestAPIRequest:
         with pytest.raises(
             DrimeAPIError, match="Invalid API key. The stored API key is not valid"
         ):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_401_error(self, mock_request):
@@ -128,7 +129,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Invalid or revoked access token"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_403_error(self, mock_request):
@@ -144,7 +145,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Access forbidden"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_404_error(self, mock_request):
@@ -160,7 +161,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Resource not found"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_network_error(self, mock_request):
@@ -169,7 +170,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key", max_retries=0)
         with pytest.raises(DrimeAPIError, match="Network error"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_non_json_response_unexpected_type(self, mock_request):
@@ -183,7 +184,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Unexpected response type: text/plain"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_invalid_json_response(self, mock_request):
@@ -198,7 +199,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Invalid JSON response from server"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_429_rate_limit_error(self, mock_request):
@@ -216,7 +217,7 @@ class TestAPIRequest:
         # Create client with max_retries=0 to avoid retrying
         client = DrimeClient(api_key="test_key", max_retries=0)
         with pytest.raises(DrimeRateLimitError, match="Rate limit exceeded"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_error_with_json_error_message(self, mock_request):
@@ -237,7 +238,7 @@ class TestAPIRequest:
             DrimeAPIError,
             match="Internal server error occurred",
         ):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_error_with_error_field(self, mock_request):
@@ -255,7 +256,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key")
         with pytest.raises(DrimeAPIError, match="Bad request"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
     @patch("pydrime.api.httpx.Client.request")
     def test_http_error_with_unparseable_response(self, mock_request):
@@ -273,7 +274,7 @@ class TestAPIRequest:
 
         client = DrimeClient(api_key="test_key", max_retries=0)
         with pytest.raises(DrimeAPIError, match="API request failed with status 500"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
 
 class TestGetLoggedUser:

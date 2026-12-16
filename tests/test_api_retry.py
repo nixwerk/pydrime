@@ -16,6 +16,7 @@ from pydrime.exceptions import (
     DrimeRateLimitError,
     DrimeValidationError,
 )
+from pydrime.transport import ReplaySafety
 
 
 class TestRetryMechanism:
@@ -45,7 +46,7 @@ class TestRetryMechanism:
         mock_request.return_value = mock_response
 
         client = DrimeClient(api_key="test_key", max_retries=3)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert mock_request.call_count == 1
@@ -72,7 +73,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=3, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 3  # Initial + 2 retries
@@ -108,7 +109,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 2
@@ -144,7 +145,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 2
@@ -182,7 +183,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=3, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 3
@@ -219,7 +220,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 2
@@ -233,7 +234,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
 
         with pytest.raises(DrimeNetworkError, match="Network error"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # max_retries=2 means 3 attempts total (initial + 2 retries)
         assert mock_request.call_count == 3
@@ -259,7 +260,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
 
         with pytest.raises(DrimeRateLimitError, match="Rate limit exceeded"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # max_retries=2 means 3 attempts total
         assert mock_request.call_count == 3
@@ -282,7 +283,7 @@ class TestRetryMechanism:
         with pytest.raises(
             DrimeAuthenticationError, match="Invalid or revoked access token"
         ):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # Should not retry auth errors
         assert mock_request.call_count == 1
@@ -302,7 +303,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=3)
 
         with pytest.raises(DrimePermissionError, match="Access forbidden"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert mock_request.call_count == 1
 
@@ -321,7 +322,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=3)
 
         with pytest.raises(DrimeNotFoundError, match="Resource not found"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert mock_request.call_count == 1
 
@@ -334,7 +335,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=3, retry_delay=1.0)
 
         with pytest.raises(DrimeNetworkError):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # Check that sleep was called with increasing delays
         assert mock_sleep.call_count == 3
@@ -365,7 +366,7 @@ class TestRetryMechanism:
         mock_request.side_effect = side_effect
 
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
-        result = client._request("GET", "/test")
+        result = client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         assert result == {"status": "success"}
         assert call_count[0] == 2
@@ -389,29 +390,49 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=3)
 
         with pytest.raises(DrimeAPIError, match="Bad request"):
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # Should not retry 4xx errors (except 429)
         assert mock_request.call_count == 1
         assert mock_sleep.call_count == 0
 
     def test_should_retry_method(self):
-        """Test the _should_retry helper method."""
+        """Test retries require explicitly replay-safe operations."""
         client = DrimeClient(api_key="test_key", max_retries=3)
 
-        # Should retry network errors
-        assert client._should_retry(DrimeNetworkError("test"), 0) is True
-        assert client._should_retry(DrimeNetworkError("test"), 2) is True
-        # Should not retry after max attempts
-        assert client._should_retry(DrimeNetworkError("test"), 3) is False
+        assert (
+            client._should_retry(DrimeNetworkError("test"), 0, ReplaySafety.SAFE)
+            is True
+        )
+        assert (
+            client._should_retry(DrimeNetworkError("test"), 2, ReplaySafety.SAFE)
+            is True
+        )
+        assert (
+            client._should_retry(DrimeNetworkError("test"), 3, ReplaySafety.SAFE)
+            is False
+        )
+        assert (
+            client._should_retry(DrimeNetworkError("test"), 0, ReplaySafety.UNSAFE)
+            is False
+        )
 
-        # Should retry rate limit errors
-        assert client._should_retry(DrimeRateLimitError("test"), 0) is True
-        assert client._should_retry(DrimeRateLimitError("test"), 2) is True
-        assert client._should_retry(DrimeRateLimitError("test"), 3) is False
-
-        # Should not retry auth errors
-        assert client._should_retry(DrimeAuthenticationError("test"), 0) is False
+        assert (
+            client._should_retry(DrimeRateLimitError("test"), 0, ReplaySafety.SAFE)
+            is True
+        )
+        assert (
+            client._should_retry(DrimeRateLimitError("test"), 2, ReplaySafety.SAFE)
+            is True
+        )
+        assert (
+            client._should_retry(DrimeRateLimitError("test"), 3, ReplaySafety.SAFE)
+            is False
+        )
+        assert (
+            client._should_retry(DrimeAuthenticationError("test"), 0, ReplaySafety.SAFE)
+            is False
+        )
 
     def test_calculate_retry_delay(self):
         """Test the _calculate_retry_delay method."""
@@ -440,7 +461,7 @@ class TestRetryMechanism:
         client = DrimeClient(api_key="test_key", max_retries=2, retry_delay=0.1)
 
         with pytest.raises(DrimeNetworkError) as exc_info:
-            client._request("GET", "/test")
+            client._request("GET", "/test", replay_safety=ReplaySafety.SAFE)
 
         # Verify the exception message is preserved
         assert "Network error" in str(exc_info.value)
@@ -517,12 +538,10 @@ class TestStructuredErrorsAndMultipartTransport:
 
     @patch("time.sleep", return_value=None)
     @patch("pydrime.api.httpx.Client.request")
-    def test_direct_upload_retries_and_rewinds_file(
-        self, mock_request, _mock_sleep, tmp_path
-    ):
+    def test_safe_request_retry_rewinds_file(self, mock_request, _mock_sleep, tmp_path):
         file_path = tmp_path / "payload.bin"
         file_path.write_bytes(b"retryable payload")
-        request = httpx.Request("POST", "https://api.drime.cloud/uploads")
+        request = httpx.Request("POST", "https://api.drime.cloud/test")
         responses = [
             httpx.Response(
                 429,
@@ -541,8 +560,38 @@ class TestStructuredErrorsAndMultipartTransport:
         mock_request.side_effect = side_effect
         client = DrimeClient(api_key="test_key", max_retries=1)
 
-        result = client.upload_file_simple(file_path)
+        with file_path.open("rb") as file_obj:
+            result = client._request(
+                "POST",
+                "/test",
+                replay_safety=ReplaySafety.SAFE,
+                files={"file": (file_path.name, file_obj, "application/octet-stream")},
+                _skip_local_policy=True,
+            )
 
         assert result == {"status": "success"}
         assert request_bodies == [b"retryable payload", b"retryable payload"]
         assert mock_request.call_count == 2
+
+    @patch("time.sleep", return_value=None)
+    @patch("pydrime.api.httpx.Client.request")
+    def test_direct_upload_does_not_retry_rate_limit_mutation(
+        self, mock_request, mock_sleep, tmp_path
+    ):
+        file_path = tmp_path / "payload.bin"
+        file_path.write_bytes(b"payload")
+        request = httpx.Request("POST", "https://api.drime.cloud/uploads")
+        mock_request.return_value = httpx.Response(
+            429,
+            json={"message": "Slow down"},
+            headers={"Retry-After": "0"},
+            request=request,
+        )
+        client = DrimeClient(api_key="test_key", max_retries=2)
+
+        with pytest.raises(DrimeRateLimitError) as exc_info:
+            client.upload_file_simple(file_path)
+
+        assert exc_info.value.retryable is False
+        assert mock_request.call_count == 1
+        assert mock_sleep.call_count == 0

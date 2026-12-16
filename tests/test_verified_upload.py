@@ -10,7 +10,9 @@ import pytest
 
 from pydrime import (
     DrimeClient,
+    IntegrityEvidenceStore,
     IntegrityStatus,
+    IntegrityVerificationSource,
     PostUploadVerificationError,
     VerifiedUploadResult,
     VerifiedUploadService,
@@ -75,6 +77,111 @@ def test_verified_upload_uses_exact_entry_without_declared_hash(
     assert "file_hash" not in upload_kwargs
     client.verify_file_integrity.assert_called_once_with(123, expected)
     client.get_file_entries.assert_not_called()
+    client.delete_file_entries.assert_not_called()
+
+
+def test_verified_upload_persists_namespaced_exact_entry_evidence(
+    tmp_path: Path,
+) -> None:
+    content = b"evidence-backed upload"
+    expected = hashlib.sha256(content).hexdigest()
+    file_path = tmp_path / "evidence.bin"
+    file_path.write_bytes(content)
+    remote_entry = {
+        "fileEntry": {
+            "id": 601,
+            "workspace_id": 17,
+            "file_size": len(content),
+            "updated_at": "2025-01-01T00:00:00Z",
+        }
+    }
+    client = _client()
+    client.upload_file.return_value = {"fileEntry": {"id": 601}}
+    client.verify_file_integrity.return_value = {
+        "verified": True,
+        "serverHash": expected,
+    }
+    client.get_file_entry.return_value = remote_entry
+    store = IntegrityEvidenceStore(tmp_path / "evidence.sqlite3")
+
+    result = VerifiedUploadService(
+        client, evidence_store=store, account_id="account-42"
+    ).upload_file(file_path, workspace_id=17)
+
+    assert result.evidence_persisted is True
+    assert result.evidence_error is None
+    evidence = store.get_trusted("account-42", 17, 601, remote_entry)
+    assert evidence is not None
+    assert evidence.expected_sha256 == expected
+    assert (
+        evidence.verification_source
+        == IntegrityVerificationSource.VERIFIED_UPLOAD.value
+    )
+    client.get_file_entry.assert_called_once_with(601, workspace_id=17)
+
+
+def test_verification_request_failure_persists_unverified_evidence(
+    tmp_path: Path,
+) -> None:
+    file_path = tmp_path / "unavailable.bin"
+    file_path.write_bytes(b"content")
+    remote_entry = {
+        "fileEntry": {
+            "id": 602,
+            "workspace_id": 3,
+            "file_size": len(b"content"),
+            "updated_at": "2025-01-02T00:00:00Z",
+        }
+    }
+    client = _client()
+    client.upload_file.return_value = {"fileEntry": {"id": 602}}
+    client.verify_file_integrity.side_effect = DrimeAPIError("verification unavailable")
+    client.get_file_entry.return_value = remote_entry
+    store = IntegrityEvidenceStore(tmp_path / "unavailable.sqlite3")
+
+    with pytest.raises(PostUploadVerificationError) as raised:
+        VerifiedUploadService(
+            client, evidence_store=store, account_id="account-42"
+        ).upload_file(file_path, workspace_id=3)
+
+    assert raised.value.evidence_persisted is True
+    evidence = store.get("account-42", 3, 602)
+    assert evidence is not None
+    assert evidence.status is IntegrityStatus.UNVERIFIED
+    assert (
+        evidence.verification_source
+        == IntegrityVerificationSource.VERIFIED_UPLOAD.value
+    )
+    client.delete_file_entries.assert_not_called()
+
+
+def test_evidence_persistence_failure_does_not_delete_verified_upload(
+    tmp_path: Path,
+) -> None:
+    content = b"evidence persistence failure"
+    expected = hashlib.sha256(content).hexdigest()
+    file_path = tmp_path / "evidence-failure.bin"
+    file_path.write_bytes(content)
+    client = _client()
+    client.upload_file.return_value = {"fileEntry": {"id": 603}}
+    client.verify_file_integrity.return_value = {
+        "verified": True,
+        "serverHash": expected,
+    }
+    client.get_file_entry.side_effect = DrimeAPIError(
+        "https://signed.example/metadata?token=hidden"
+    )
+    store = IntegrityEvidenceStore(tmp_path / "evidence-failure.sqlite3")
+
+    outcomes = VerifiedUploadService(
+        client, evidence_store=store, account_id="account-42"
+    ).upload_batch([(file_path, "evidence-failure.bin")], workspace_id=17)
+
+    assert outcomes[0].status.value == "verified"
+    assert outcomes[0].upload_succeeded is True
+    assert outcomes[0].evidence_persisted is False
+    assert outcomes[0].evidence_error == "Integrity evidence could not be persisted."
+    assert "signed" not in outcomes[0].evidence_error
     client.delete_file_entries.assert_not_called()
 
 
@@ -164,6 +271,7 @@ def test_verified_upload_retains_recovery_data_when_verification_raises(
     assert raised.value.local_sha256 == expected
     assert raised.value.upload_response is upload_response
     assert raised.value.cause is error
+    assert "verification request timed out" not in str(raised.value)
     assert raised.value.__cause__ is error
     client.upload_file.assert_called_once()
     client.delete_file_entries.assert_not_called()

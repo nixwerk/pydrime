@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import sqlite3
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +21,16 @@ from ..api import DrimeClient
 from ..auth import require_api_key
 from ..config import config
 from ..duplicate_handler import DuplicateHandler
-from ..exceptions import DrimeAPIError, PostUploadVerificationError
+from ..exceptions import (
+    DrimeAPIError,
+    DrimeInvalidResponseError,
+    PostUploadVerificationError,
+)
 from ..integrity import IntegrityStatus
+from ..integrity_evidence import (
+    IntegrityEvidenceStore,
+    IntegrityEvidenceStoreError,
+)
 from ..output import OutputFormatter
 from ..policy import get_root_folder_id
 from ..upload_preview import display_upload_preview
@@ -112,7 +121,7 @@ from .helpers import scan_directory
 @click.option(
     "--verify-integrity",
     is_flag=True,
-    help="Verify the exact uploaded Drime entry against its local SHA-256 digest",
+    help="Verify each uploaded Drime entry against its local SHA-256 digest",
 )
 @click.pass_context
 def upload(
@@ -161,9 +170,6 @@ def upload(
 
     if calculate_sha256 and verify_integrity:
         out.error("--sha256 and --verify-integrity cannot be used together")
-        ctx.exit(1)
-    if verify_integrity and not source_path.is_file():
-        out.error("--verify-integrity currently requires a single file")
         ctx.exit(1)
 
     # Validate and convert MB to bytes
@@ -329,6 +335,25 @@ def upload(
         else:
             effective_remote_path = source_path.name
 
+        if verify_integrity:
+            _upload_verified_directory(
+                ctx=ctx,
+                client=client,
+                source_path=source_path,
+                files_to_upload=files_to_upload,
+                dup_handler=dup_handler,
+                workspace=workspace,
+                parent_id=current_folder_id,
+                effective_remote_path=effective_remote_path,
+                workers=workers,
+                start_delay=start_delay,
+                chunk_size_bytes=chunk_size_bytes,
+                multipart_threshold_bytes=multipart_threshold_bytes,
+                validate=validate,
+                out=out,
+            )
+            return
+
         # Wrap client in adapter for syncengine compatibility
         adapted_client = _DrimeClientAdapter(
             client,
@@ -474,6 +499,233 @@ def upload(
         ctx.exit(1)
 
 
+def _create_verified_upload_service(client: DrimeClient) -> VerifiedUploadService:
+    """Create a verified-upload service scoped to the authenticated account."""
+    user_response = client.get_logged_user()
+    user = user_response.get("user") if isinstance(user_response, Mapping) else None
+    account_id = user.get("id") if isinstance(user, Mapping) else None
+    if type(account_id) is not int or account_id <= 0:
+        raise DrimeInvalidResponseError(
+            "Authenticated user response is missing a valid account ID."
+        )
+
+    try:
+        evidence_store = IntegrityEvidenceStore()
+    except (IntegrityEvidenceStoreError, OSError, sqlite3.Error) as error:
+        raise DrimeAPIError(
+            "Could not initialize the private integrity evidence store."
+        ) from error
+    return VerifiedUploadService(
+        client,
+        evidence_store=evidence_store,
+        account_id=str(account_id),
+    )
+
+
+def _upload_verified_directory(
+    ctx: Any,
+    client: DrimeClient,
+    source_path: Path,
+    files_to_upload: list[tuple[Path, str]],
+    dup_handler: DuplicateHandler,
+    workspace: int,
+    parent_id: int | None,
+    effective_remote_path: str,
+    workers: int,
+    start_delay: float,
+    chunk_size_bytes: int,
+    multipart_threshold_bytes: int,
+    validate: bool,
+    out: OutputFormatter,
+) -> None:
+    """Upload a directory and verify each exact returned entry."""
+    candidates = [
+        (file_path, dup_handler.apply_renames(relative_path))
+        for file_path, relative_path in files_to_upload
+        if relative_path not in dup_handler.files_to_skip
+    ]
+    if not out.quiet and not out.json_output:
+        out.info(
+            f"Uploading and verifying {len(candidates)} file(s) "
+            f"with {workers} worker(s)..."
+        )
+
+    try:
+        outcomes = _create_verified_upload_service(client).upload_batch(
+            candidates,
+            parent_id=parent_id,
+            workspace_id=workspace,
+            max_workers=workers,
+            start_delay=start_delay,
+            chunk_size=chunk_size_bytes,
+            use_multipart_threshold=multipart_threshold_bytes,
+        )
+    except ValueError as error:
+        out.error(str(error))
+        ctx.exit(1)
+        return
+
+    outcome_iterator = iter(outcomes)
+    files: list[dict[str, Any]] = []
+    for _, relative_path in files_to_upload:
+        if relative_path in dup_handler.files_to_skip:
+            files.append(
+                {
+                    "path": relative_path,
+                    "remote_path": dup_handler.apply_renames(relative_path),
+                    "status": "skipped",
+                    "upload_succeeded": False,
+                    "verification_status": "not_attempted",
+                    "evidence_persisted": None,
+                    "evidence_error": None,
+                    "reason": "duplicate_policy_skip",
+                }
+            )
+            continue
+
+        outcome = next(outcome_iterator)
+        file_result: dict[str, Any] = {
+            "path": relative_path,
+            "remote_path": outcome.relative_path,
+            "status": outcome.status.value,
+            "upload_succeeded": outcome.upload_succeeded,
+            "entry_id": outcome.entry_id,
+            "local_sha256": outcome.local_sha256,
+            "verification_status": outcome.verification_status,
+            "evidence_persisted": outcome.evidence_persisted,
+            "evidence_error": outcome.evidence_error,
+            "server_sha256": outcome.server_sha256,
+        }
+        if outcome.reason:
+            file_result["reason"] = outcome.reason
+        if outcome.error_code:
+            file_result["error_code"] = outcome.error_code
+        files.append(file_result)
+
+    status_names = (
+        "verified",
+        "upload_failed",
+        "verification_unavailable",
+        "mismatch",
+        "skipped",
+    )
+    counts = {
+        name: sum(file_result["status"] == name for file_result in files)
+        for name in status_names
+    }
+    evidence_failed = sum(
+        file_result.get("evidence_persisted") is False for file_result in files
+    )
+    verification_failed = counts["verification_unavailable"] + counts["mismatch"]
+    failed = sum(
+        file_result["status"] not in {"verified", "skipped"}
+        or file_result.get("evidence_persisted") is False
+        for file_result in files
+    )
+    validation_result = None
+    if validate:
+        validation_result = validate_cloud_files(
+            client=client,
+            out=out,
+            local_path=source_path,
+            remote_path=effective_remote_path,
+            workspace_id=workspace,
+        )
+    validation_failed = bool(
+        validation_result and validation_result.get("has_issues", False)
+    )
+
+    result: dict[str, Any] = {
+        "success": counts["verified"],
+        "uploaded": len(files) - counts["skipped"] - counts["upload_failed"],
+        "failed": failed,
+        "skipped": counts["skipped"],
+        "verified": counts["verified"],
+        "upload_failed": counts["upload_failed"],
+        "verification_unavailable": counts["verification_unavailable"],
+        "mismatch": counts["mismatch"],
+        "evidence_failed": evidence_failed,
+        "files": files,
+    }
+    if validation_result is not None:
+        result["validation"] = validation_result
+
+    if out.json_output:
+        error = None
+        if counts["upload_failed"]:
+            error = {
+                "code": "upload_failed",
+                "message": f"{counts['upload_failed']} file(s) failed to upload.",
+                "details": {"upload_failed": counts["upload_failed"]},
+            }
+        elif verification_failed:
+            error = {
+                "code": "integrity_verification_incomplete",
+                "message": (
+                    f"{verification_failed} uploaded file(s) did not pass "
+                    "integrity verification."
+                ),
+                "details": {
+                    "verification_unavailable": counts["verification_unavailable"],
+                    "mismatch": counts["mismatch"],
+                    "evidence_failed": evidence_failed,
+                },
+            }
+        elif evidence_failed:
+            error = {
+                "code": "integrity_evidence_unavailable",
+                "message": (
+                    f"{evidence_failed} uploaded file(s) could not persist "
+                    "integrity evidence."
+                ),
+                "details": {"evidence_failed": evidence_failed},
+            }
+        elif validation_failed:
+            error = {
+                "code": "validation_failed",
+                "message": "Uploaded files did not pass validation.",
+                "details": validation_result,
+            }
+        out.output_json(
+            result,
+            ok=not failed and not validation_failed,
+            error=error,
+        )
+    else:
+        summary = [
+            ("Verified", f"{counts['verified']} files"),
+            ("Verification unavailable", f"{counts['verification_unavailable']} files"),
+            ("Mismatched", f"{counts['mismatch']} files"),
+            ("Upload failed", f"{counts['upload_failed']} files"),
+            ("Evidence unavailable", f"{evidence_failed} files"),
+            ("Skipped", f"{counts['skipped']} files"),
+        ]
+        out.print_summary("Verified Upload Complete", summary)
+        for file_result in files:
+            if file_result["status"] == "skipped":
+                continue
+            if (
+                file_result["status"] == "verified"
+                and file_result.get("evidence_persisted") is not False
+            ):
+                continue
+            if file_result.get("evidence_persisted") is False:
+                out.error(
+                    f"{file_result['path']}: integrity was verified, but "
+                    "evidence could not be persisted."
+                )
+                continue
+            out.error(
+                f"{file_result['path']}: {file_result['status']}"
+                + (f" ({file_result['reason']})" if file_result.get("reason") else "")
+            )
+        if validation_failed:
+            out.error("Uploaded files did not pass validation.")
+
+    if failed or validation_failed:
+        ctx.exit(1)
+
+
 def _upload_single_file(
     ctx: Any,
     client: DrimeClient,
@@ -594,7 +846,9 @@ def _upload_single_file(
 
             if verify_integrity:
                 try:
-                    verified_upload = VerifiedUploadService(client).upload_file(
+                    verified_upload = _create_verified_upload_service(
+                        client
+                    ).upload_file(
                         file_path,
                         parent_id=current_folder_id,
                         relative_path=upload_path,
@@ -612,8 +866,10 @@ def _upload_single_file(
                         "local_sha256": error.local_sha256,
                         "verification_status": "error",
                         "server_sha256": None,
-                        "reason": str(error.cause),
+                        "reason": "Integrity verification request failed after upload.",
                         "upload_succeeded": True,
+                        "evidence_persisted": error.evidence_persisted,
+                        "evidence_error": error.evidence_error,
                     }
                     if out.json_output:
                         out.output_json(
@@ -635,7 +891,10 @@ def _upload_single_file(
                         )
                         out.info(f"Entry ID: {error.entry_id}")
                         out.info(f"Local SHA-256: {error.local_sha256}")
-                        out.info(f"Reason: {error.cause}")
+                        out.info(
+                            "Reason: integrity verification request failed after "
+                            "upload."
+                        )
                     ctx.exit(1)
 
                 verification = verified_upload.verification
@@ -656,6 +915,7 @@ def _upload_single_file(
                 validation_failed = bool(
                     validation_result and validation_result.get("has_issues", False)
                 )
+                evidence_failed = verified_upload.evidence_persisted is False
                 verified = verification.status is IntegrityStatus.VERIFIED
                 result_data: dict[str, Any] = {
                     "entry_id": verified_upload.entry_id,
@@ -664,6 +924,8 @@ def _upload_single_file(
                     "server_sha256": verification.server_sha256,
                     "reason": verification.reason,
                     "upload_succeeded": True,
+                    "evidence_persisted": verified_upload.evidence_persisted,
+                    "evidence_error": verified_upload.evidence_error,
                 }
                 if validation_result is not None:
                     result_data["validation"] = validation_result
@@ -683,6 +945,15 @@ def _upload_single_file(
                             "local_sha256": verified_upload.local_sha256,
                         },
                     }
+                elif evidence_failed:
+                    error = {
+                        "code": "integrity_evidence_unavailable",
+                        "message": (
+                            "Upload integrity was verified, but durable evidence "
+                            "could not be recorded."
+                        ),
+                        "details": {"entry_id": verified_upload.entry_id},
+                    }
                 elif validation_failed:
                     error = {
                         "code": "validation_failed",
@@ -690,7 +961,7 @@ def _upload_single_file(
                         "details": validation_result,
                     }
 
-                ok = verified and not validation_failed
+                ok = verified and not evidence_failed and not validation_failed
                 if out.json_output:
                     out.output_json(result_data, ok=ok, error=error)
                 elif not verified:
@@ -701,6 +972,12 @@ def _upload_single_file(
                         f"Server SHA-256: {verification.server_sha256 or 'unavailable'}"
                     )
                     out.info(f"Reason: {verification.reason or 'unavailable'}")
+                elif evidence_failed:
+                    out.error(
+                        "Upload integrity was verified, but durable evidence "
+                        "could not be recorded."
+                    )
+                    out.info(f"Entry ID: {verified_upload.entry_id}")
                 elif validation_failed:
                     out.error(
                         "Upload integrity was verified, but upload validation failed. "

@@ -193,6 +193,9 @@ them.
 
 ### Integrity Semantics
 
+Persistence and workflow boundaries for exact-entry evidence and the local inventory are
+described in {doc}`inventory-integrity-workflows`.
+
 `check_file_hash` performs a workspace-wide lookup for matching declared hash metadata.
 It does not prove that a particular entry ID contains the matching bytes. The low-level
 `DrimeClient.verify_file_integrity` method remains available and returns Drime's raw

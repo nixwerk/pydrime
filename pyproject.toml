@@ -6,6 +6,9 @@ build-backend = "setuptools.build_meta"
 where = ["."]
 include = ["pydrime*"]
 
+
+[tool.setuptools.package-data]
+pydrime = ["data/*.json"]
 [project]
 name = "pydrime"
 description = "CLI tool to upload directory contents to Drime Cloud"
@@ -42,6 +45,7 @@ classifiers=[
 dynamic=["version"]
 [project.optional-dependencies]
 server = ["pyrestserver>=0.1.1", "pys3local>=0.1.4", "pywebdavserver>=0.1.2"]
+mcp = ["mcp>=1.12,<2"]
 dev = [
     "pytest>=7.0.0",
     "ruff>=0.1.0",

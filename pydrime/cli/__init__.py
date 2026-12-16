@@ -29,6 +29,11 @@ from .vault_commands import vault
 from .workspace_commands import workspace
 from .workspace_api_commands import notifications, whoami
 from .security_commands import auth, capabilities, profile
+from .operations_commands import operations
+
+from .mcp_commands import mcp
+
+from .index_commands import index
 
 
 @click.group()
@@ -126,6 +131,9 @@ main.add_command(init)
 main.add_command(status)
 main.add_command(usage)
 main.add_command(capabilities)
+main.add_command(operations)
+main.add_command(mcp)
+main.add_command(index)
 main.add_command(profile)
 main.add_command(auth)
 

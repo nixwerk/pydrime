@@ -35,11 +35,14 @@ Commands:
   du             Show disk usage information for files and folders.
   file           File-specific Drime operations.
   folder         Folder-specific Drime operations.
+  index          Build and inspect the local, non-authoritative Drime inventory.
   init           Initialize Drime Cloud configuration.
   ls             List files and folders in a Drime Cloud directory.
+  mcp            Run the read-only MCP server over stdio.
   mkdir          Create a directory in Drime Cloud.
   mv             Move entries to a destination folder.
   notifications  List a page of notifications.
+  operations     Discover registered PyDrime operations.
   profile        Inspect and manage named execution profiles.
   pwd            Print current working directory and workspace.
   recent         List recently accessed files.
@@ -493,6 +496,116 @@ Options:
   --help  Show this message and exit.
 ```
 
+## `pydrime index`
+
+```text
+Usage: pydrime index [OPTIONS] COMMAND [ARGS]...
+
+  Build and inspect the local, non-authoritative Drime inventory.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  build    Create or rebuild a complete local inventory generation.
+  diff     Compare the two latest complete local generations without applying changes.
+  export   Export the latest complete local inventory generation.
+  refresh  Refresh the inventory, publishing only after a complete remote traversal.
+  search   Search cached entry names and relative paths with a SQLite GLOB pattern.
+  status   Show complete inventory generations without contacting Drime.
+```
+
+## `pydrime index build`
+
+```text
+Usage: pydrime index build [OPTIONS]
+
+  Create or rebuild a complete local inventory generation.
+
+Options:
+  --workspace INTEGER RANGE  [x>=0]
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
+## `pydrime index diff`
+
+```text
+Usage: pydrime index diff [OPTIONS]
+
+  Compare the two latest complete local generations without applying changes.
+
+Options:
+  --account-id TEXT          Select one cached account namespace.
+  --workspace INTEGER RANGE  [x>=0]
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
+## `pydrime index export`
+
+```text
+Usage: pydrime index export [OPTIONS]
+
+  Export the latest complete local inventory generation.
+
+Options:
+  --json                     Emit the full snapshot as JSON.
+  --account-id TEXT          Select one cached account namespace.
+  --workspace INTEGER RANGE  [x>=0]
+  --output FILE              Write the JSON snapshot to this path.
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
+## `pydrime index refresh`
+
+```text
+Usage: pydrime index refresh [OPTIONS]
+
+  Refresh the inventory, publishing only after a complete remote traversal.
+
+Options:
+  --workspace INTEGER RANGE  [x>=0]
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
+## `pydrime index search`
+
+```text
+Usage: pydrime index search [OPTIONS] PATTERN
+
+  Search cached entry names and relative paths with a SQLite GLOB pattern.
+
+Options:
+  --account-id TEXT          Select one cached account namespace.
+  --workspace INTEGER RANGE  [x>=0]
+  --limit INTEGER RANGE      [1<=x<=1000]
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
+## `pydrime index status`
+
+```text
+Usage: pydrime index status [OPTIONS]
+
+  Show complete inventory generations without contacting Drime.
+
+Options:
+  --account-id TEXT          Limit status to one cached account.
+  --workspace INTEGER RANGE  [x>=0]
+  --database FILE            SQLite database path (defaults to the private PyDrime
+                             cache).
+  --help                     Show this message and exit.
+```
+
 ## `pydrime init`
 
 ```text
@@ -548,6 +661,17 @@ Options:
   --help                          Show this message and exit.
 ```
 
+## `pydrime mcp`
+
+```text
+Usage: pydrime mcp [OPTIONS]
+
+  Run the read-only MCP server over stdio.
+
+Options:
+  --help  Show this message and exit.
+```
+
 ## `pydrime mkdir`
 
 ```text
@@ -585,6 +709,43 @@ Options:
   --per-page INTEGER RANGE  Number of notifications per page  [default: 10; x>=1]
   --page INTEGER RANGE      [default: 1; x>=1]
   --help                    Show this message and exit.
+```
+
+## `pydrime operations`
+
+```text
+Usage: pydrime operations [OPTIONS] COMMAND [ARGS]...
+
+  Discover registered PyDrime operations.
+
+Options:
+  --help  Show this message and exit.
+
+Commands:
+  list  List registered operations in stable ID order.
+  show  Show metadata for one stable operation ID.
+```
+
+## `pydrime operations list`
+
+```text
+Usage: pydrime operations list [OPTIONS]
+
+  List registered operations in stable ID order.
+
+Options:
+  --help  Show this message and exit.
+```
+
+## `pydrime operations show`
+
+```text
+Usage: pydrime operations show [OPTIONS] OPERATION_ID
+
+  Show metadata for one stable operation ID.
+
+Options:
+  --help  Show this message and exit.
 ```
 
 ## `pydrime profile`
@@ -1170,8 +1331,8 @@ Options:
                                   users field)
   --sha256                        Declare a local SHA-256 as upload metadata (not
                                   verified)
-  --verify-integrity              Verify the exact uploaded Drime entry against its
-                                  local SHA-256 digest
+  --verify-integrity              Verify each uploaded Drime entry against its local
+                                  SHA-256 digest
   --help                          Show this message and exit.
 ```
 

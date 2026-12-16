@@ -32,10 +32,19 @@ cli-reference
 
 ```{toctree}
 :maxdepth: 1
+:caption: Agent integration
+
+mcp
+```
+
+```{toctree}
+:maxdepth: 1
 :caption: Python reference
 
 api
 exceptions
+api-contracts
+inventory-integrity-workflows
 ```
 
 ## Features

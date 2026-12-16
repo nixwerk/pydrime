@@ -6,8 +6,8 @@ from typing import Any
 
 import click
 
-from ..capabilities import build_capabilities
 from ..config import config
+from ..operations import OperationRunner
 from ..output import OutputFormatter
 from ..policy import Action, parse_action
 
@@ -17,7 +17,7 @@ from ..policy import Action, parse_action
 def capabilities(ctx: Any) -> None:
     """Show command requirements and the active profile's safe capabilities."""
     out: OutputFormatter = ctx.obj["out"]
-    report = build_capabilities(config.execution_context)
+    report = OperationRunner(config.execution_context).run("agent.capabilities")
     if out.json_output:
         out.output_json(report)
     else:
